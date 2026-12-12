@@ -12,7 +12,7 @@ cryptography==51.0.1
 python-multipart>=0.0.18
 pyyaml>=6.0.2
 redis==8.2.0
-fastmcp==4.2.7
+fastmcp==4.2.8
 # Minimum for FastMCP's transitive storage dependency.
 py-key-value-aio>=0.5.0
 croniter==7.0.0
