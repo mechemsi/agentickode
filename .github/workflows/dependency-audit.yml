@@ -73,23 +73,18 @@ jobs:
 
       - name: Check deprecated and unmaintained packages
         run: |
-          # Only the packages we ask for: the whole environment also holds transitive packages we cannot replace.
-          # pip marks what a requirements file names (includes too) as requested; this job's own tools are left out.
-          DIRECT=$(pip inspect 2>/dev/null | jq -r '.installed[] | select(.requested) | .metadata
-            | select(.name | IN("pip", "setuptools", "wheel", "pip-audit", "pip_audit", "pip-api", "pip_api") | not)
-            | "\(.name)==\(.version)"')
+          # Only the packages the two requirements files name (nested files too), as pip itself resolves them: the installed
+          # environment also holds this job's own tools and transitive packages we cannot replace.
+          pip install -q --dry-run --ignore-installed --report report.json -r requirements.txt -r requirements-dev.txt
+          DIRECT=$(jq -r '.install[] | select(.requested) | "\(.metadata.name)==\(.metadata.version) \(.is_yanked)"' report.json)
           if [ -z "$DIRECT" ]; then echo "::error::no direct dependencies found, nothing was checked"; exit 1; fi
           # Release age accepted for exactly this version, reviewed 2026-12-16: radon's newest, a dev-only complexity check.
           AGE_ACCEPTED="radon==6.0.1"
-          pip install pypi-json 2>/dev/null || true
           echo '{}' > backend-deprecated.json
           DEPRECATED='{}'
-          for req in $DIRECT; do
+          while read -r req yanked; do
             pkg="${req%%==*}"
-            # Check PyPI for yanked/deprecated markers and last release age
-            INFO=$(pip index versions "$pkg" 2>&1 || echo "")
-            YANKED=$(echo "$INFO" | grep -i "yanked" || true)
-            if [ -n "$YANKED" ]; then
+            if [ "$yanked" = true ]; then
               DEPRECATED=$(echo "$DEPRECATED" | jq --arg k "$pkg" --arg v "yanked on PyPI" '. + {($k): $v}')
               continue
             fi
@@ -103,7 +98,7 @@ jobs:
                 DEPRECATED=$(echo "$DEPRECATED" | jq --arg k "$pkg" --arg v "last release: $LAST_UPLOAD" '. + {($k): $v}')
               fi
             fi
-          done
+          done <<< "$DIRECT"
           echo "$DEPRECATED" > backend-deprecated.json
 
       - uses: actions/upload-artifact@v4
