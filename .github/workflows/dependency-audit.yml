@@ -27,10 +27,19 @@ jobs:
       - run: npm ci
 
       - name: npm audit
-        run: npm audit --json > ../frontend-vulnerabilities.json 2>&1 || true
+        # Exit 1 means findings or a failed audit, so the result decides. A check that did not run fails the job, and the
+        # report job (which can close an issue as all clear) is then skipped.
+        run: |
+          npm audit --json > ../frontend-vulnerabilities.json || true
+          jq -e '.vulnerabilities and .metadata' ../frontend-vulnerabilities.json > /dev/null || {
+            echo "::error::npm audit gave no result, nothing was checked"; head -c 2000 ../frontend-vulnerabilities.json; exit 1; }
 
       - name: npm outdated
-        run: npm outdated --json > ../frontend-outdated.json 2>&1 || true
+        run: |
+          npm outdated --json > ../frontend-outdated.json || true
+          [ -s ../frontend-outdated.json ] || echo '{}' > ../frontend-outdated.json
+          jq -e 'type == "object" and (has("error") | not)' ../frontend-outdated.json > /dev/null || {
+            echo "::error::npm outdated gave no result"; head -c 2000 ../frontend-outdated.json; exit 1; }
 
       - name: Check deprecated packages
         run: |
@@ -66,10 +75,13 @@ jobs:
       - run: pip install -r requirements.txt -r requirements-dev.txt pip-audit 'pip-api>=0.0.35'
 
       - name: pip-audit
-        run: pip-audit --format=json --output=backend-vulnerabilities.json 2>&1 || true
+        run: |
+          pip-audit --format=json --output=backend-vulnerabilities.json || true
+          jq -e '.dependencies | length > 0' backend-vulnerabilities.json > /dev/null || {
+            echo "::error::pip-audit gave no result, nothing was checked"; exit 1; }
 
       - name: pip outdated
-        run: pip list --outdated --format=json > backend-outdated.json 2>&1 || true
+        run: pip list --outdated --format=json > backend-outdated.json
 
       - name: Check deprecated and unmaintained packages
         run: |
