@@ -31,15 +31,17 @@ jobs:
         # report job (which can close an issue as all clear) is then skipped.
         run: |
           npm audit --json > ../frontend-vulnerabilities.json || true
-          jq -e '.vulnerabilities and .metadata' ../frontend-vulnerabilities.json > /dev/null || {
+          # -s: an empty file is no result either (jq 1.6 passes it otherwise)
+          jq -es '.[0] | .vulnerabilities and .metadata' ../frontend-vulnerabilities.json > /dev/null || {
             echo "::error::npm audit gave no result, nothing was checked"; head -c 2000 ../frontend-vulnerabilities.json; exit 1; }
 
       - name: npm outdated
         run: |
-          npm outdated --json > ../frontend-outdated.json || true
-          [ -s ../frontend-outdated.json ] || echo '{}' > ../frontend-outdated.json
-          jq -e 'type == "object" and (has("error") | not)' ../frontend-outdated.json > /dev/null || {
-            echo "::error::npm outdated gave no result"; head -c 2000 ../frontend-outdated.json; exit 1; }
+          rc=0; npm outdated --json > ../frontend-outdated.json || rc=$?
+          # 0: nothing outdated ({}), 1: outdated packages or an error, anything else: it was cut off
+          jq -es --argjson rc "$rc" '.[0] | type == "object" and (has("error") | not) and ($rc == 0 or ($rc == 1 and length > 0))' \
+            ../frontend-outdated.json > /dev/null || {
+            echo "::error::npm outdated gave no result (exit $rc)"; head -c 2000 ../frontend-outdated.json; exit 1; }
 
       - name: Check deprecated packages
         run: |
@@ -77,11 +79,20 @@ jobs:
       - name: pip-audit
         run: |
           pip-audit --format=json --output=backend-vulnerabilities.json || true
-          jq -e '.dependencies | length > 0' backend-vulnerabilities.json > /dev/null || {
+          jq -es '.[0].dependencies | length > 0' backend-vulnerabilities.json > /dev/null || {
             echo "::error::pip-audit gave no result, nothing was checked"; exit 1; }
+          SKIPPED=$(jq -r '.dependencies[] | select(.skip_reason) | "\(.name): \(.skip_reason)"' backend-vulnerabilities.json)
+          if [ -n "$SKIPPED" ]; then echo "::error::pip-audit could not check every package"; echo "$SKIPPED"; exit 1; fi
 
       - name: pip outdated
-        run: pip list --outdated --format=json > backend-outdated.json
+        # pip leaves out a package whose lookup failed and still exits 0, so every package must be in one of the two lists.
+        run: |
+          pip list --outdated --format=json > backend-outdated.json
+          pip list --uptodate --format=json > uptodate.json
+          pip list --format=json > all.json
+          MISSING=$(jq -rn --slurpfile a all.json --slurpfile o backend-outdated.json --slurpfile u uptodate.json \
+            '[$a[0][].name] - [$o[0][].name] - [$u[0][].name] | join(", ")')
+          if [ -n "$MISSING" ]; then echo "::error::pip found no newest version for: $MISSING"; exit 1; fi
 
       - name: Check deprecated and unmaintained packages
         run: |
