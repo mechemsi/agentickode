@@ -85,14 +85,18 @@ jobs:
           if [ -n "$SKIPPED" ]; then echo "::error::pip-audit could not check every package"; echo "$SKIPPED"; exit 1; fi
 
       - name: pip outdated
-        # pip leaves out a package whose lookup failed and still exits 0, so every package must be in one of the two lists.
+        # pip leaves out a package whose lookup failed and still exits 0. One in neither list is looked up on PyPI: there, the
+        # installed version is only newer than pip's latest (a yanked or pre-release one); not there, the check is incomplete.
         run: |
           pip list --outdated --format=json > backend-outdated.json
           pip list --uptodate --format=json > uptodate.json
           pip list --format=json > all.json
           MISSING=$(jq -rn --slurpfile a all.json --slurpfile o backend-outdated.json --slurpfile u uptodate.json \
-            '[$a[0][].name] - [$o[0][].name] - [$u[0][].name] | join(", ")')
-          if [ -n "$MISSING" ]; then echo "::error::pip found no newest version for: $MISSING"; exit 1; fi
+            '[$a[0][].name] - [$o[0][].name] - [$u[0][].name] | .[]')
+          for pkg in $MISSING; do
+            curl -sf --retry 2 -o /dev/null "https://pypi.org/pypi/$pkg/json" || {
+              echo "::error::no newest version found for $pkg, the check is incomplete"; exit 1; }
+          done
 
       - name: Check deprecated and unmaintained packages
         run: |
