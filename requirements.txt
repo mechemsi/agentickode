@@ -15,6 +15,6 @@ redis==8.2.1
 fastmcp==4.2.10
 # Minimum for FastMCP's transitive storage dependency.
 py-key-value-aio>=0.5.0
-croniter==8.0.0
+croniter==8.0.1
 # Minimum for croniter's transitive dependency after its maintenance gap.
 python-dateutil>=4.0.0
