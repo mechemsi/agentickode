@@ -22,12 +22,43 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
 from backend.models import AgentSettings, ProjectConfig, WorkspaceServer
+from backend.services.adapters.cli_commands import AGENT_COMMANDS
 from backend.services.adapters.protocol import RoleAdapter
 
 if TYPE_CHECKING:
     from backend.services.adapters.factory import AdapterFactory
 
 logger = logging.getLogger("agentickode.agent_resolver")
+
+
+# The fields a flow run fills in the command template of each agent mode, with paths like
+# the real ones: a template may index into them, which fails on an empty string.
+_FLOW_TEMPLATE_FIELDS = {
+    "generate": {"prompt_file": "/tmp/tmp.AbCdEfGhIj"},
+    "task": {
+        "workspace": "/home/coder/workspaces/project",
+        "instruction_file": "/tmp/tmp.AbCdEfGhIj",
+    },
+}
+
+
+async def can_run_agent(agent_name: str, mode: str, session: AsyncSession) -> bool:
+    """Whether an adapter exists for this agent and it has a usable command for the flow mode."""
+    if agent_name == "openhands":
+        return True
+    if agent_name not in AGENT_COMMANDS:
+        return False
+    result = await session.execute(
+        select(AgentSettings.command_templates).where(AgentSettings.agent_name == agent_name)
+    )
+    template = {**AGENT_COMMANDS[agent_name], **(result.scalar_one_or_none() or {})}.get(mode)
+    if not template:
+        return False
+    try:
+        str(template).format(**_FLOW_TEMPLATE_FIELDS[mode])
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
+        return False
+    return True
 
 
 @dataclass

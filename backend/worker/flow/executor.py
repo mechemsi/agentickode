@@ -23,8 +23,9 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.models import TaskRun
+from backend.models import FlowPrompt, TaskRun
 from backend.repositories.flow_prompt_repo import FlowPromptRepository
+from backend.services.agent_resolver import can_run_agent
 from backend.services.container import ServiceContainer
 from backend.worker.broadcaster import broadcaster
 from backend.worker.flow.data_sources import fetch_flow_data
@@ -57,6 +58,27 @@ async def _run_phase(name: str, run: TaskRun, session: AsyncSession, services: S
     run.current_phase = name
     await broadcaster.event(run.id, "phase_changed", {"phase": name})
     await module.run(run, session, services, None)
+
+
+async def _agent_for_run(run: TaskRun, flow: FlowPrompt, session: AsyncSession) -> str | None:
+    """The agent picked for this run (New Run form), else the flow's own agent.
+
+    Older versions stored any override and ignored it, so a queued or retried run may
+    hold one that cannot run this flow: say so in the run log and use the flow's agent.
+    """
+    flow_agent: str | None = flow.agent  # type: ignore[assignment]
+    override = (run.task_source_meta or {}).get("agent_override")
+    if not override:
+        return flow_agent
+    if await can_run_agent(override, str(flow.agent_mode), session):
+        return override
+    await broadcaster.log(
+        run.id,
+        f"Agent {override!r} cannot run a flow in {flow.agent_mode!r} mode, using the flow's agent",
+        level="warning",
+        phase="agent",
+    )
+    return flow_agent
 
 
 async def execute_flow_prompt(
@@ -102,11 +124,13 @@ async def execute_flow_prompt(
         await broadcaster.event(run.id, "phase_changed", {"phase": "agent"})
         await broadcaster.log(run.id, f"Running flow prompt: {flow.name}", phase="agent")
 
+        agent_name = await _agent_for_run(run, flow, session)
+
         # Ensure the CLI agent is installed for the run-as (worker) user before
         # invoking it — parity with the legacy coding/reviewing phases. No-op for
         # root / non-CLI adapters; installs into the worker user's home otherwise.
         resolved = await services.agent_resolver.resolve_agent(
-            flow.agent, session, run.workspace_server_id, project_id=run.project_id
+            agent_name, session, run.workspace_server_id, project_id=run.project_id
         )
 
         async def _agent_log(msg: str, level: str = "info") -> None:
@@ -120,7 +144,7 @@ async def execute_flow_prompt(
             run,
             session,
             services,
-            {"agent": flow.agent, "params": {"prompt": prompt, "mode": flow.agent_mode}},
+            {"agent": agent_name, "params": {"prompt": prompt, "mode": flow.agent_mode}},
         )
         run.coding_results = {
             "flow_prompt": flow.name,
