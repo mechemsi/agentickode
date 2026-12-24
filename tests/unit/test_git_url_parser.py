@@ -6,6 +6,7 @@
 
 import pytest
 
+from backend.config import settings
 from backend.services.git.url_parser import ParsedGitUrl, parse_git_url
 
 # ---------------------------------------------------------------------------
@@ -213,6 +214,46 @@ def test_unknown_host_https() -> None:
     result = parse_git_url("https://selfhosted.example.org/team/service")
     assert result.provider == "unknown"
     assert result.host == "selfhosted.example.org"
+
+
+# ---------------------------------------------------------------------------
+# Self-hosted hosts from settings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@git.example.org:team/service.git",
+        "git@Git.Example.org:team/service.git",
+        "https://git.example.org/team/service",
+        "https://git.example.org:3000/team/service.git",
+    ],
+)
+def test_configured_gitea_host(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setattr(settings, "gitea_url", "https://git.example.org:3000")
+    result = parse_git_url(url)
+    assert (result.provider, result.owner, result.repo) == ("gitea", "team", "service")
+
+
+def test_host_provider_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        settings, "git_host_providers", "code.example.org=gitlab, SSH.example.org = Gitea"
+    )
+    assert parse_git_url("https://code.example.org/team/service").provider == "gitlab"
+    assert parse_git_url("git@ssh.example.org:team/service.git").provider == "gitea"
+    assert parse_git_url("https://other.example.org/team/service").provider == "unknown"
+
+
+def test_host_provider_map_ignores_invalid_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "git_host_providers", "a.example.org=svn,b.example.org,,")
+    assert parse_git_url("https://a.example.org/team/service").provider == "unknown"
+    assert parse_git_url("https://b.example.org/team/service").provider == "unknown"
+
+
+def test_public_host_wins_over_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "gitea_url", "https://github.com")
+    assert parse_git_url("https://github.com/team/service").provider == "github"
 
 
 # ---------------------------------------------------------------------------
