@@ -4,15 +4,21 @@
 
 """Parse git URLs into provider, owner, repo components."""
 
+import logging
 import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
+
+from backend.config import settings
+
+logger = logging.getLogger("agentickode.git.url_parser")
 
 _HOST_TO_PROVIDER: dict[str, str] = {
     "github.com": "github",
     "gitlab.com": "gitlab",
     "bitbucket.org": "bitbucket",
 }
+_PROVIDERS = {"github", "gitlab", "gitea", "bitbucket"}
 
 # SSH URL pattern: git@host:owner/repo(.git)?
 _SSH_RE = re.compile(r"^git@([^:]+):([^/]+)/([^/]+?)(?:\.git)?$")
@@ -27,7 +33,27 @@ class ParsedGitUrl:
 
 
 def _provider_from_host(host: str) -> str:
-    return _HOST_TO_PROVIDER.get(host, "unknown")
+    host = host.lower()
+    if host in _HOST_TO_PROVIDER:
+        return _HOST_TO_PROVIDER[host]
+    configured = _configured_host_providers()
+    if host in configured:
+        return configured[host]
+    if host == urlparse(settings.gitea_url).hostname:
+        return "gitea"
+    return "unknown"
+
+
+def _configured_host_providers() -> dict[str, str]:
+    """Parse GIT_HOST_PROVIDERS (``host=provider`` pairs, comma separated)."""
+    providers: dict[str, str] = {}
+    for entry in filter(None, map(str.strip, settings.git_host_providers.split(","))):
+        host, _, provider = (part.strip().lower() for part in entry.partition("="))
+        if host and provider in _PROVIDERS:
+            providers[host] = provider
+        else:
+            logger.warning("Ignoring invalid GIT_HOST_PROVIDERS entry: %r", entry)
+    return providers
 
 
 def parse_git_url(url: str) -> ParsedGitUrl:
