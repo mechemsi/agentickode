@@ -102,11 +102,14 @@ async def execute_flow_prompt(
         await broadcaster.event(run.id, "phase_changed", {"phase": "agent"})
         await broadcaster.log(run.id, f"Running flow prompt: {flow.name}", phase="agent")
 
+        # The agent picked for this run (New Run form) wins over the flow's own agent.
+        agent_name = (run.task_source_meta or {}).get("agent_override") or flow.agent
+
         # Ensure the CLI agent is installed for the run-as (worker) user before
         # invoking it — parity with the legacy coding/reviewing phases. No-op for
         # root / non-CLI adapters; installs into the worker user's home otherwise.
         resolved = await services.agent_resolver.resolve_agent(
-            flow.agent, session, run.workspace_server_id, project_id=run.project_id
+            agent_name, session, run.workspace_server_id, project_id=run.project_id
         )
 
         async def _agent_log(msg: str, level: str = "info") -> None:
@@ -120,7 +123,7 @@ async def execute_flow_prompt(
             run,
             session,
             services,
-            {"agent": flow.agent, "params": {"prompt": prompt, "mode": flow.agent_mode}},
+            {"agent": agent_name, "params": {"prompt": prompt, "mode": flow.agent_mode}},
         )
         run.coding_results = {
             "flow_prompt": flow.name,

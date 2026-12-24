@@ -19,6 +19,7 @@ from backend.schemas import (
     PaginatedRunsResponse,
     TaskRunDetail,
 )
+from backend.services.agent_resolver import is_known_agent
 from backend.services.workspace.workspace_selector import select_workspace_for_run
 
 logger = logging.getLogger("agentickode.runs")
@@ -57,6 +58,8 @@ async def create_run(req: CreateRunRequest, db: AsyncSession = Depends(get_db)):
     project = await db.get(ProjectConfig, req.project_id)
     if not project:
         raise HTTPException(404, f"Project {req.project_id} not found")
+    if req.agent_override and not await is_known_agent(req.agent_override, db):
+        raise HTTPException(422, f"Unknown agent {req.agent_override!r}")
 
     ts = int(time.time())
     slug = project.project_slug or project.repo_name

@@ -22,12 +22,23 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
 from backend.models import AgentSettings, ProjectConfig, WorkspaceServer
+from backend.services.adapters.cli_commands import AGENT_COMMANDS
 from backend.services.adapters.protocol import RoleAdapter
 
 if TYPE_CHECKING:
     from backend.services.adapters.factory import AdapterFactory
 
 logger = logging.getLogger("agentickode.agent_resolver")
+
+
+async def is_known_agent(agent_name: str, session: AsyncSession) -> bool:
+    """Whether an adapter can be built for this name: built in, or defined in agent settings."""
+    if agent_name in AGENT_COMMANDS or agent_name == "openhands":
+        return True
+    result = await session.execute(
+        select(AgentSettings.id).where(AgentSettings.agent_name == agent_name)
+    )
+    return result.scalar_one_or_none() is not None
 
 
 @dataclass
