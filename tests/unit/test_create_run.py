@@ -104,6 +104,36 @@ class TestCreateRun:
         assert run is not None
         assert run.task_source_meta["agent_override"] == "claude"
 
+    async def test_create_run_with_unknown_agent_returns_422(self, client: AsyncClient, project):
+        resp = await client.post(
+            "/api/runs",
+            json={
+                "project_id": "test-proj",
+                "title": "Unknown agent run",
+                "agent_override": "no-such-agent",
+            },
+        )
+        assert resp.status_code == 422
+        assert "no-such-agent" in resp.json()["detail"]
+
+    async def test_create_run_accepts_a_custom_agent_from_settings(
+        self, client: AsyncClient, project, db_session
+    ):
+        from backend.models import AgentSettings
+
+        db_session.add(AgentSettings(agent_name="my-agent", display_name="My agent"))
+        await db_session.commit()
+
+        resp = await client.post(
+            "/api/runs",
+            json={
+                "project_id": "test-proj",
+                "title": "Custom agent run",
+                "agent_override": "my-agent",
+            },
+        )
+        assert resp.status_code == 201
+
     async def test_create_run_with_phase_overrides_stored_in_meta(
         self, client: AsyncClient, project, db_session
     ):
