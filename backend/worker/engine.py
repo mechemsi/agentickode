@@ -28,6 +28,7 @@ from backend.services.http_client import get_http_client
 from backend.services.queue_service import queue_service
 from backend.services.schedule import is_within_schedule
 from backend.services.workspace.command_executor import executor_for_server
+from backend.services.workspace.workspace_selector import rank_workspaces_for_run
 from backend.worker.broadcaster import broadcaster
 from backend.worker.phases._helpers import get_project_token
 from backend.worker.pipeline import execute_pipeline
@@ -166,35 +167,55 @@ class WorkerEngine:
 
         # Only dispatch one run per (project, workspace) pair per tick to avoid racing
         dispatched_workspaces: set[tuple[str, int | None]] = set()
+        dispatched_runs: dict[int | None, set[int]] = {}  # by server
         dispatched_count = 0
         for run in runs:
             if dispatched_count >= available_slots:
                 break
-            dispatch_key = (run.project_id, run.workspace_server_id)
-            if dispatch_key in active_workspaces:
-                continue
-            if dispatch_key in dispatched_workspaces:
-                continue
             if not within_schedule:
                 meta = run.task_source_meta or {}
                 if not meta.get("skip_schedule", False):
                     continue  # blocked by schedule
 
-            # Check per-server concurrency limit
-            sid = run.workspace_server_id
-            if sid:
-                if sid not in server_limits:
-                    server = await session.get(WorkspaceServer, sid)
-                    server_limits[sid] = server.max_concurrent_tasks if server else 1
-                active_on_server = await queue_service.get_server_active_count(sid)
-                if active_on_server >= server_limits[sid]:
-                    continue  # server at capacity
+            # A run without a server (webhook, poller, schedule) takes the first free one of
+            # its project, reserved here so the checks below hold for it too. A project
+            # without assigned servers keeps None: the executor falls back to the local server.
+            candidates = [run.workspace_server_id]
+            if run.workspace_server_id is None:
+                candidates = await rank_workspaces_for_run(run.project_id, session) or [None]
+            for server_id in candidates:
+                dispatch_key = (run.project_id, server_id)
+                if dispatch_key in active_workspaces or dispatch_key in dispatched_workspaces:
+                    continue
+                reserved = dispatched_runs.get(server_id, set())
+                if await self._has_capacity(server_id, reserved, session, server_limits):
+                    break
+            else:
+                continue  # every candidate is occupied or at capacity: wait
+
+            if run.workspace_server_id != server_id:
+                run.workspace_server_id = server_id
+                await session.commit()  # _run_pipeline reads the run in its own session
 
             dispatched_workspaces.add(dispatch_key)
+            dispatched_runs.setdefault(server_id, set()).add(run.id)
             dispatched_count += 1
             logger.info(f"Dispatching run #{run.id}: {run.title}")
             task = asyncio.create_task(self._run_pipeline(run.id))
             self._active_runs[run.id] = task
+
+    async def _has_capacity(
+        self, server_id: int | None, reserved: set[int], session, server_limits: dict[int, int]
+    ) -> bool:
+        """Whether the server is below its concurrency limit (cached in ``server_limits``)."""
+        if server_id is None:
+            return True
+        if server_id not in server_limits:
+            server = await session.get(WorkspaceServer, server_id)
+            server_limits[server_id] = server.max_concurrent_tasks if server else 1
+        active = await queue_service.get_server_active_runs(server_id)
+        # A run started in this pass may or may not be in Redis yet: count its id once.
+        return len(active | reserved) < server_limits[server_id]
 
     async def _run_pipeline(self, run_id: int):
         """Execute pipeline with its own session."""

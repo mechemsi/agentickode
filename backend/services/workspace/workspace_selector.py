@@ -15,23 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models import ProjectWorkspaceServer, TaskRun
 
 
-async def select_workspace_for_run(
-    project_id: str,
-    session: AsyncSession,
-    *,
-    exclude_server_ids: list[int] | None = None,
-) -> int | None:
-    """Return workspace_server_id with fewest active runs for the project.
+async def rank_workspaces_for_run(project_id: str, session: AsyncSession) -> list[int]:
+    """Return the ids of the project's assigned workspace servers, best choice first.
 
-    Picks from project's assigned workspace servers ordered by:
+    Ordered by:
     1. Number of active (pending/running) runs ascending
     2. Priority ascending (lower = higher priority)
-
-    Returns None if the project has no assigned workspace servers or
-    all servers are excluded.
     """
-    exclude = set(exclude_server_ids or [])
-
     # Subquery: count active runs per workspace server
     active_counts = (
         select(
@@ -59,10 +49,22 @@ async def select_workspace_for_run(
             func.coalesce(active_counts.c.active, 0).asc(),
             ProjectWorkspaceServer.priority.asc(),
         )
-        .limit(1)
     )
-    if exclude:
-        stmt = stmt.where(ProjectWorkspaceServer.workspace_server_id.not_in(exclude))
-
     result = await session.execute(stmt)
-    return result.scalar_one_or_none()
+    return list(result.scalars().all())
+
+
+async def select_workspace_for_run(
+    project_id: str,
+    session: AsyncSession,
+    *,
+    exclude_server_ids: list[int] | None = None,
+) -> int | None:
+    """Return the best ranked workspace server for the project.
+
+    Returns None if the project has no assigned workspace servers or
+    all servers are excluded.
+    """
+    exclude = set(exclude_server_ids or [])
+    ranked = await rank_workspaces_for_run(project_id, session)
+    return next((server_id for server_id in ranked if server_id not in exclude), None)
