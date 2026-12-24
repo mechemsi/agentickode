@@ -53,11 +53,11 @@ class TestQueueService:
         with pytest.raises(AssertionError, match="not connected"):
             _ = svc.client
 
-    async def test_get_server_active_count(self, queue_svc, mock_redis):
-        mock_redis.scard.return_value = 3
-        count = await queue_svc.get_server_active_count(42)
-        mock_redis.scard.assert_awaited_once_with("server:42:active_runs")
-        assert count == 3
+    async def test_get_server_active_runs(self, queue_svc, mock_redis):
+        mock_redis.smembers.return_value = {"100", "200"}
+        runs = await queue_svc.get_server_active_runs(42)
+        mock_redis.smembers.assert_awaited_once_with("server:42:active_runs")
+        assert runs == {100, 200}
 
     async def test_acquire_server_slot(self, queue_svc, mock_redis):
         result = await queue_svc.acquire_server_slot(1, 100)

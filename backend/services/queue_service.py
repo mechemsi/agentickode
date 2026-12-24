@@ -37,9 +37,10 @@ class QueueService:
 
     # --- Server concurrency tracking ---
 
-    async def get_server_active_count(self, server_id: int) -> int:
-        """Count active runs on a server."""
-        return await self.client.scard(f"server:{server_id}:active_runs")
+    async def get_server_active_runs(self, server_id: int) -> set[int]:
+        """Ids of the runs active on a server."""
+        members = await self.client.smembers(f"server:{server_id}:active_runs")
+        return {int(member) for member in members}
 
     async def acquire_server_slot(self, server_id: int, run_id: int) -> bool:
         """Try to claim a slot on the server. Returns True if acquired."""

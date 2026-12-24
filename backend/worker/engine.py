@@ -167,6 +167,7 @@ class WorkerEngine:
 
         # Only dispatch one run per (project, workspace) pair per tick to avoid racing
         dispatched_workspaces: set[tuple[str, int | None]] = set()
+        dispatched_runs: dict[int | None, set[int]] = {}  # by server
         dispatched_count = 0
         for run in runs:
             if dispatched_count >= available_slots:
@@ -186,8 +187,7 @@ class WorkerEngine:
                 dispatch_key = (run.project_id, server_id)
                 if dispatch_key in active_workspaces or dispatch_key in dispatched_workspaces:
                     continue
-                # Runs started in this pass are not in the queue's count yet.
-                reserved = sum(sid == server_id for _, sid in dispatched_workspaces)
+                reserved = dispatched_runs.get(server_id, set())
                 if await self._has_capacity(server_id, reserved, session, server_limits):
                     break
             else:
@@ -198,13 +198,14 @@ class WorkerEngine:
                 await session.commit()  # _run_pipeline reads the run in its own session
 
             dispatched_workspaces.add(dispatch_key)
+            dispatched_runs.setdefault(server_id, set()).add(run.id)
             dispatched_count += 1
             logger.info(f"Dispatching run #{run.id}: {run.title}")
             task = asyncio.create_task(self._run_pipeline(run.id))
             self._active_runs[run.id] = task
 
     async def _has_capacity(
-        self, server_id: int | None, reserved: int, session, server_limits: dict[int, int]
+        self, server_id: int | None, reserved: set[int], session, server_limits: dict[int, int]
     ) -> bool:
         """Whether the server is below its concurrency limit (cached in ``server_limits``)."""
         if server_id is None:
@@ -212,8 +213,9 @@ class WorkerEngine:
         if server_id not in server_limits:
             server = await session.get(WorkspaceServer, server_id)
             server_limits[server_id] = server.max_concurrent_tasks if server else 1
-        active = await queue_service.get_server_active_count(server_id)
-        return active + reserved < server_limits[server_id]
+        active = await queue_service.get_server_active_runs(server_id)
+        # A run started in this pass may or may not be in Redis yet: count its id once.
+        return len(active | reserved) < server_limits[server_id]
 
     async def _run_pipeline(self, run_id: int):
         """Execute pipeline with its own session."""

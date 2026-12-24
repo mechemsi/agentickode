@@ -206,7 +206,7 @@ class TestWorkerEngine:
 
         engine = WorkerEngine()
         mock_qs = AsyncMock()
-        mock_qs.get_server_active_count = AsyncMock(return_value=0)
+        mock_qs.get_server_active_runs = AsyncMock(return_value=set())
         with (
             patch.object(engine, "_run_pipeline", new_callable=AsyncMock),
             patch("backend.worker.engine.queue_service", mock_qs),
@@ -238,7 +238,7 @@ class TestWorkerEngine:
         engine = WorkerEngine()
         mock_qs = AsyncMock()
         # Server already has 1 active run (at capacity)
-        mock_qs.get_server_active_count = AsyncMock(return_value=1)
+        mock_qs.get_server_active_runs = AsyncMock(return_value={9000})
         with (
             patch.object(engine, "_run_pipeline", new_callable=AsyncMock),
             patch("backend.worker.engine.queue_service", mock_qs),
@@ -268,7 +268,7 @@ class TestWorkerEngine:
         engine = WorkerEngine()
         mock_qs = AsyncMock()
         # Server has 1 active, max is 3 — capacity available
-        mock_qs.get_server_active_count = AsyncMock(return_value=1)
+        mock_qs.get_server_active_runs = AsyncMock(return_value={9000})
         with (
             patch.object(engine, "_run_pipeline", new_callable=AsyncMock),
             patch("backend.worker.engine.queue_service", mock_qs),
