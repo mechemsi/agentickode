@@ -8,6 +8,7 @@ import asyncio
 from unittest.mock import AsyncMock, patch
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from backend.models import ProjectConfig, ProjectWorkspaceServer, WorkspaceServer
 from backend.services.queue_service import QueueService
@@ -168,3 +169,47 @@ async def test_recovered_run_still_in_redis_counts_once(
     other = await add_run(task_id="webhook", project_id=other_project)
 
     assert await _dispatch(db_session, {shared: {recovered.id}}) == {recovered.id, other.id}
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+async def test_interrupted_runs_start_again_after_a_restart(
+    db_engine, db_session, add_servers, add_run, add_second_project, limit
+):
+    """A run cut off by a restart must not hold the slot it needs to start again."""
+    (shared,) = await add_servers(limit)
+    project_ids = ["proj-1", await add_second_project(shared)][:limit]
+    interrupted = [
+        await add_run(
+            task_id=f"cut-off-{project_id}",
+            project_id=project_id,
+            status="running",
+            workspace_server_id=shared,
+        )
+        for project_id in project_ids
+    ]
+    members = {str(run.id) for run in interrupted}
+
+    async def scan_iter(_pattern: str):
+        yield f"server:{shared}:active_runs"
+
+    queue = QueueService()
+    queue._redis = AsyncMock()
+    queue._redis.scan_iter = scan_iter
+    queue._redis.smembers.side_effect = lambda _key: set(members)
+    queue._redis.srem.side_effect = lambda _key, member: members.discard(member)
+    engine = WorkerEngine()
+    with (
+        patch.object(engine, "_run_pipeline", new_callable=AsyncMock),
+        patch("backend.worker.engine.queue_service", queue),
+        patch(
+            "backend.worker.engine.async_session",
+            async_sessionmaker(db_engine, expire_on_commit=False),
+        ),
+    ):
+        await engine._recover_interrupted_runs()
+        for run in interrupted:
+            await db_session.refresh(run)
+            assert run.status == "pending"
+        await engine._dispatch_pending(db_session)
+
+    assert set(engine._active_runs) == {run.id for run in interrupted}

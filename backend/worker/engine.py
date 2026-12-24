@@ -87,26 +87,15 @@ class WorkerEngine:
         """Reset runs interrupted by a restart so they resume from the last completed phase."""
         async with async_session() as session:
             result = await session.execute(select(TaskRun).where(TaskRun.status == "running"))
-            interrupted = result.scalars().all()
-            if not interrupted:
-                # Still clean up stale Redis entries even when no DB runs are interrupted
-                await queue_service.cleanup_stale_entries(set())
-                return
-            interrupted_ids: set[int] = set()
-            for run in interrupted:
-                interrupted_ids.add(run.id)
+            for run in result.scalars().all():
                 # Flow runs are single-shot and idempotent (workspace_setup
                 # re-clones); just reset to pending so the dispatcher re-runs.
                 run.status = "pending"
                 logger.info(f"Recovered interrupted run #{run.id}, resetting to pending")
             await session.commit()
 
-            # Sync Redis state: only keep runs that are genuinely active
-            active_result = await session.execute(
-                select(TaskRun.id).where(TaskRun.status.in_(("running", "pending")))
-            )
-            valid_ids = {r[0] for r in active_result.all()}
-            await queue_service.cleanup_stale_entries(valid_ids)
+        # Nothing runs yet at startup: a slot kept for a recovered run would block that run.
+        await queue_service.cleanup_stale_entries(set())
 
     async def _tick(self):
         # Cleanup completed/failed tasks from active set
