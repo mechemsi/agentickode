@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_db
 from backend.models import ProjectConfig, TaskRun
+from backend.repositories.flow_prompt_repo import FlowPromptRepository
 from backend.repositories.task_run_repo import TaskRunRepository
 from backend.schemas import (
     CreateRunRequest,
@@ -19,6 +20,7 @@ from backend.schemas import (
     PaginatedRunsResponse,
     TaskRunDetail,
 )
+from backend.services.agent_resolver import can_run_agent
 from backend.services.workspace.workspace_selector import select_workspace_for_run
 
 logger = logging.getLogger("agentickode.runs")
@@ -52,11 +54,25 @@ async def list_runs(
     return PaginatedRunsResponse(items=items, total=total, offset=offset, limit=limit)
 
 
+async def _check_agent_override(agent: str, flow_prompt_id: int | None, db: AsyncSession) -> None:
+    """Answer 422 for an agent that cannot run the flow this run will use."""
+    flows = FlowPromptRepository(db)
+    if flow_prompt_id:
+        flow = await flows.get_by_id(flow_prompt_id)
+    else:
+        flow = await flows.get_by_flow_type("implement")
+    mode = str(flow.agent_mode) if flow else "task"
+    if not await can_run_agent(agent, mode, db):
+        raise HTTPException(422, f"Agent {agent!r} cannot run a flow in {mode!r} mode")
+
+
 @router.post("/runs", response_model=CreateRunResponse, status_code=201)
 async def create_run(req: CreateRunRequest, db: AsyncSession = Depends(get_db)):
     project = await db.get(ProjectConfig, req.project_id)
     if not project:
         raise HTTPException(404, f"Project {req.project_id} not found")
+    if req.agent_override:
+        await _check_agent_override(req.agent_override, req.flow_prompt_id, db)
 
     ts = int(time.time())
     slug = project.project_slug or project.repo_name
