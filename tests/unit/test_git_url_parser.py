@@ -256,6 +256,48 @@ def test_public_host_wins_over_settings(monkeypatch: pytest.MonkeyPatch) -> None
     assert parse_git_url("https://github.com/team/service").provider == "github"
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@code.example.org:team/platform/service.git",
+        "https://code.example.org/team/platform/service.git",
+        "https://code.example.org/team/platform/service/-/tree/main",
+        "https://gitlab.com/team/platform/service",
+    ],
+)
+def test_gitlab_subgroups_stay_in_the_owner(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setattr(settings, "git_host_providers", "code.example.org=gitlab")
+    result = parse_git_url(url)
+    assert (result.provider, result.owner, result.repo) == ("gitlab", "team/platform", "service")
+
+
+def test_extra_path_is_ignored_for_other_providers() -> None:
+    result = parse_git_url("https://github.com/owner/repo/tree/main")
+    assert (result.owner, result.repo) == ("owner", "repo")
+
+
+@pytest.mark.parametrize(
+    "url,owner",
+    [
+        ("https://git.example.org/gitea/team/service.git", "team"),
+        # Only a whole path segment is the prefix.
+        ("https://git.example.org/gitea-team/service.git", "gitea-team"),
+        # SSH clone paths never carry the installation prefix.
+        ("git@git.example.org:gitea/service.git", "gitea"),
+    ],
+)
+def test_gitea_installation_prefix(monkeypatch: pytest.MonkeyPatch, url: str, owner: str) -> None:
+    monkeypatch.setattr(settings, "gitea_url", "https://git.example.org/gitea/")
+    result = parse_git_url(url)
+    assert (result.provider, result.owner, result.repo) == ("gitea", owner, "service")
+
+
+def test_malformed_gitea_url_does_not_break_other_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "gitea_url", "https://[git.example.org")
+    result = parse_git_url("https://other.example.org/team/service")
+    assert (result.provider, result.owner, result.repo) == ("unknown", "team", "service")
+
+
 # ---------------------------------------------------------------------------
 # Invalid URLs → ValueError
 # ---------------------------------------------------------------------------

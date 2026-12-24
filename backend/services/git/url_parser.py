@@ -20,8 +20,8 @@ _HOST_TO_PROVIDER: dict[str, str] = {
 }
 _PROVIDERS = {"github", "gitlab", "gitea", "bitbucket"}
 
-# SSH URL pattern: git@host:owner/repo(.git)?
-_SSH_RE = re.compile(r"^git@([^:]+):([^/]+)/([^/]+?)(?:\.git)?$")
+# SSH URL pattern: git@host:owner/repo(.git)? where a GitLab owner may hold subgroups
+_SSH_RE = re.compile(r"^git@([^:]+):([^/]+(?:/[^/]+)*)/([^/]+?)(?:\.git)?$")
 
 
 @dataclass
@@ -39,9 +39,33 @@ def _provider_from_host(host: str) -> str:
     configured = _configured_host_providers()
     if host in configured:
         return configured[host]
-    if host == urlparse(settings.gitea_url).hostname:
+    if host == _gitea_location()[0]:
         return "gitea"
     return "unknown"
+
+
+def _gitea_location() -> tuple[str | None, str]:
+    """Host and installation path of GITEA_URL, or no host when it is malformed."""
+    try:
+        parsed = urlparse(settings.gitea_url)
+        return parsed.hostname, parsed.path.strip("/")
+    except ValueError:
+        logger.warning("Ignoring malformed GITEA_URL")
+        return None, ""
+
+
+def _split_repo_path(path: str, provider: str, host: str) -> tuple[str, str]:
+    """Split the path of an HTTP(S) clone URL into owner and repo ("" when missing)."""
+    if provider == "gitlab":
+        # Everything before the last segment is the namespace; "/-/" starts GitLab's own pages.
+        owner, _, repo = path.split("/-/")[0].rpartition("/")
+        return owner, repo.removesuffix(".git")
+    if provider == "gitea":
+        gitea_host, prefix = _gitea_location()
+        if prefix and host == gitea_host:
+            path = path.removeprefix(f"{prefix}/")
+    owner, _, rest = path.partition("/")
+    return owner, rest.split("/")[0]
 
 
 def _configured_host_providers() -> dict[str, str]:
@@ -75,10 +99,11 @@ def parse_git_url(url: str) -> ParsedGitUrl:
     m = _SSH_RE.match(url)
     if m:
         host, owner, repo = m.group(1), m.group(2), m.group(3)
-        if not owner or not repo:
+        provider = _provider_from_host(host)
+        if "/" in owner and provider != "gitlab":
             raise ValueError(f"Could not extract owner/repo from SSH URL: {url!r}")
         return ParsedGitUrl(
-            provider=_provider_from_host(host),
+            provider=provider,
             owner=owner,
             repo=repo,
             host=host,
@@ -100,13 +125,13 @@ def parse_git_url(url: str) -> ParsedGitUrl:
     if path.endswith(".git"):
         path = path[: -len(".git")]
 
-    parts = path.split("/")
-    if len(parts) < 2 or not parts[0] or not parts[1]:
+    provider = _provider_from_host(host)
+    owner, repo = _split_repo_path(path, provider, host)
+    if not owner or not repo:
         raise ValueError(f"Could not extract owner/repo from URL path {parsed.path!r} in: {url!r}")
 
-    owner, repo = parts[0], parts[1]
     return ParsedGitUrl(
-        provider=_provider_from_host(host),
+        provider=provider,
         owner=owner,
         repo=repo,
         host=host,

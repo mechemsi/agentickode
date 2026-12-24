@@ -56,6 +56,13 @@ async def test_gitlab_success():
 
 
 @pytest.mark.asyncio
+async def test_gitlab_subgroup_is_one_encoded_path():
+    client = _make_client(_make_mock_response(200, {"default_branch": "main"}))
+    await get_default_branch("gitlab", "team/platform", "service", client)
+    assert client.get.call_args[0][0].endswith("/projects/team%2Fplatform%2Fservice")
+
+
+@pytest.mark.asyncio
 async def test_gitea_success():
     response = _make_mock_response(200, {"default_branch": "master"})
     client = _make_client(response)

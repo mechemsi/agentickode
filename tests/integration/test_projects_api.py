@@ -239,3 +239,16 @@ class TestProjectsIntegrationConfig:
         body = resp.json()
         assert body["poll_enabled"] is True
         assert body["poll_interval_minutes"] == 15
+
+
+async def test_parse_git_url_suggests_an_id_without_slashes_for_a_gitlab_subgroup(client):
+    with patch("backend.api.projects.get_default_branch", AsyncMock(return_value="main")):
+        resp = await client.post(
+            "/api/projects/parse-git-url",
+            json={"git_url": "https://gitlab.com/team/platform/service.git"},
+        )
+
+    assert resp.status_code == 200
+    body = resp.json()
+    assert (body["owner"], body["repo"]) == ("team/platform", "service")
+    assert body["suggested_id"] == body["suggested_slug"] == "team-platform-service"
