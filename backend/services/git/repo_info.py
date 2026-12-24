@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from typing import TYPE_CHECKING
+from urllib.parse import quote
 
 import httpx
 
@@ -42,7 +43,7 @@ async def get_default_branch(
         return str(response.json()["default_branch"])
 
     if provider == "gitlab":
-        encoded = f"{owner}%2F{repo}"
+        encoded = quote(f"{owner}/{repo}", safe="")
         url = f"{settings.gitlab_api_url}/api/v4/projects/{encoded}"
         headers = {"PRIVATE-TOKEN": settings.gitlab_token}
         response = await client.get(url, headers=headers, timeout=timeout)

@@ -24,6 +24,9 @@ class Settings(BaseSettings):
     gitea_token: str = ""
     gitea_webhook_secret: str = ""  # optional HMAC secret for inbound PR webhooks
 
+    # Extra git hosts the URL parser recognises: "git.example.com=gitea,code.example.com=gitlab"
+    git_host_providers: str = ""
+
     # GitHub
     github_token: str = ""
     github_api_url: str = "https://api.github.com"

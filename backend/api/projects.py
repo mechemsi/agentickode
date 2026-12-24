@@ -140,7 +140,7 @@ async def parse_git_url_endpoint(
                 detail=f"Failed to reach provider API: {exc}",
             ) from exc
 
-    slug = f"{parsed.owner}-{parsed.repo}".lower().replace("_", "-")
+    slug = f"{parsed.owner}-{parsed.repo}".lower().replace("_", "-").replace("/", "-")
     return GitUrlParseResponse(
         provider=parsed.provider,
         owner=parsed.owner,

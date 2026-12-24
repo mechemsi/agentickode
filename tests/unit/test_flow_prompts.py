@@ -5,6 +5,9 @@
 """Unit tests for flow prompts (ADR-009, Phase 1)."""
 
 from types import SimpleNamespace
+from unittest.mock import AsyncMock, patch
+
+import pytest
 
 from backend.models import FlowPrompt
 from backend.repositories.flow_prompt_repo import FlowPromptRepository
@@ -13,7 +16,7 @@ from backend.worker.flow.data_sources import (
     fetch_flow_data,
     sources_for,
 )
-from backend.worker.flow.executor import _compose_prompt
+from backend.worker.flow.executor import _compose_prompt, execute_flow_prompt
 
 
 class TestFlowPromptRepo:
@@ -103,3 +106,47 @@ class TestComposePrompt:
         assert out.startswith("hello")
         assert "Context (fetched by AgenticKode)" in out
         assert "o/r" in out
+
+
+class TestRunLevelAgent:
+    @pytest.mark.parametrize(
+        "meta,expected",
+        [
+            ({"agent_override": "codex"}, "codex"),
+            ({"agent_override": ""}, "claude"),
+            # Stored by versions that never read the override: must not fail the run now.
+            ({"agent_override": "no-such-agent"}, "claude"),
+            ({"agent_override": "claude_episodic"}, "claude"),
+            ({}, "claude"),
+        ],
+    )
+    async def test_run_agent_wins_over_the_flow_agent(
+        self, db_session, mock_services, make_task_run, seed_proj1, meta, expected
+    ):
+        flow = FlowPrompt(
+            name="impl",
+            flow_type="implement",
+            prompt="do it",
+            agent="claude",
+            agent_mode="generate",
+        )
+        db_session.add(flow)
+        await db_session.flush()
+        run = make_task_run(task_source_meta=meta, flow_prompt_id=flow.id)
+        db_session.add(run)
+        await db_session.commit()
+
+        adapter = AsyncMock(provider_name="agent")
+        adapter.generate.return_value = "done"
+        resolve_agent = mock_services.agent_resolver.resolve_agent
+        resolve_agent.return_value = SimpleNamespace(adapter=adapter, agent_settings=None)
+
+        with (
+            patch("backend.worker.flow.executor.broadcaster", AsyncMock()),
+            patch("backend.worker.flow.executor._run_phase", AsyncMock()),
+        ):
+            await execute_flow_prompt(run, db_session, mock_services)
+
+        assert run.status == "completed", run.error_message
+        # Once for the install check, once for the agent call itself.
+        assert [call.args[0] for call in resolve_agent.await_args_list] == [expected, expected]
