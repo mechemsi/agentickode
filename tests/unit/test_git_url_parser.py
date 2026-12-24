@@ -271,6 +271,28 @@ def test_gitlab_subgroups_stay_in_the_owner(monkeypatch: pytest.MonkeyPatch, url
     assert (result.provider, result.owner, result.repo) == ("gitlab", "team/platform", "service")
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitlab.com/team/service/?ref=main",
+        "https://gitlab.com/team/service/#readme",
+        "https://gitlab.com/team/service.git/?ref=main",
+        "https://gitlab.com/team/service/-/",
+        "https://gitlab.com/%74eam/service.git",
+        "https://gitlab.com/team/%73ervice",
+    ],
+)
+def test_gitlab_url_variants_name_the_same_project(url: str) -> None:
+    result = parse_git_url(url)
+    assert (result.owner, result.repo) == ("team", "service")
+
+
+def test_escaped_characters_stay_as_they_are_for_other_providers() -> None:
+    """Their owner and repo go into API paths unencoded, so a decoded "?" would break out."""
+    result = parse_git_url("https://github.com/own%3Fer/repo")
+    assert (result.owner, result.repo) == ("own%3Fer", "repo")
+
+
 def test_extra_path_is_ignored_for_other_providers() -> None:
     result = parse_git_url("https://github.com/owner/repo/tree/main")
     assert (result.owner, result.repo) == ("owner", "repo")
@@ -313,6 +335,8 @@ def test_malformed_gitea_url_does_not_break_other_hosts(monkeypatch: pytest.Monk
         "https://github.com/owner",  # missing repo segment
         "https://github.com/",  # missing owner and repo
         "https://github.com",  # no path at all
+        "https://gitlab.com/team/?ref=main",  # missing repo before a query
+        "https://gitlab.com/team//service",  # empty namespace segment
         "git@github.com:owner",  # SSH missing /repo
         "git@github.com:",  # SSH missing owner and repo
     ],

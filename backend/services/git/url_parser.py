@@ -7,7 +7,7 @@
 import logging
 import re
 from dataclasses import dataclass
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from backend.config import settings
 
@@ -58,7 +58,9 @@ def _split_repo_path(path: str, provider: str, host: str) -> tuple[str, str]:
     """Split the path of an HTTP(S) clone URL into owner and repo ("" when missing)."""
     if provider == "gitlab":
         # Everything before the last segment is the namespace; "/-/" starts GitLab's own pages.
-        owner, _, repo = path.split("/-/")[0].rpartition("/")
+        # Decoded here because the branch lookup encodes the whole project path itself.
+        project_path = f"{unquote(path)}/".split("/-/")[0].strip("/")
+        owner, _, repo = project_path.rpartition("/")
         return owner, repo.removesuffix(".git")
     if provider == "gitea":
         gitea_host, prefix = _gitea_location()
@@ -120,14 +122,14 @@ def parse_git_url(url: str) -> ParsedGitUrl:
     if not host:
         raise ValueError(f"Could not determine host from URL: {url!r}")
 
-    # Strip leading slash, strip trailing .git
-    path = parsed.path.lstrip("/")
+    # Strip outer slashes (one may precede a query or fragment), strip trailing .git
+    path = parsed.path.strip("/")
     if path.endswith(".git"):
         path = path[: -len(".git")]
 
     provider = _provider_from_host(host)
     owner, repo = _split_repo_path(path, provider, host)
-    if not owner or not repo:
+    if not all(owner.split("/")) or not repo:
         raise ValueError(f"Could not extract owner/repo from URL path {parsed.path!r} in: {url!r}")
 
     return ParsedGitUrl(

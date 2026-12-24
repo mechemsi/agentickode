@@ -10,6 +10,7 @@ import httpx
 import pytest
 
 from backend.services.git.repo_info import get_default_branch, get_default_branch_via_ssh
+from backend.services.git.url_parser import parse_git_url
 
 
 def _make_mock_response(status_code: int, body: dict) -> MagicMock:
@@ -60,6 +61,14 @@ async def test_gitlab_subgroup_is_one_encoded_path():
     client = _make_client(_make_mock_response(200, {"default_branch": "main"}))
     await get_default_branch("gitlab", "team/platform", "service", client)
     assert client.get.call_args[0][0].endswith("/projects/team%2Fplatform%2Fservice")
+
+
+@pytest.mark.asyncio
+async def test_gitlab_escaped_url_is_encoded_once():
+    parsed = parse_git_url("https://gitlab.com/%74eam/service.git")
+    client = _make_client(_make_mock_response(200, {"default_branch": "main"}))
+    await get_default_branch(parsed.provider, parsed.owner, parsed.repo, client)
+    assert client.get.call_args[0][0].endswith("/projects/team%2Fservice")
 
 
 @pytest.mark.asyncio
