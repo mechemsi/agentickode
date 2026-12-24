@@ -15,7 +15,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.config import DEFAULT_COST_RATE, MODEL_COST_RATES
 from backend.models import (
     ProjectConfig,
-    ProjectWorkspaceServer,
     TaskRun,
     WorkspaceServer,
 )
@@ -29,6 +28,7 @@ from backend.services.git import ops as git_ops
 from backend.services.workspace.agent_install_service import AgentInstallService
 from backend.services.workspace.command_executor import CommandExecutor, executor_for_server
 from backend.services.workspace.worker_user_service import WorkerUserService
+from backend.services.workspace.workspace_selector import select_workspace_for_run
 
 logger = logging.getLogger("agentickode.phases.helpers")
 
@@ -50,22 +50,16 @@ async def get_workspace_server_id(task_run: TaskRun, session: AsyncSession) -> i
 
     Priority:
     1. TaskRun.workspace_server_id (set during dispatch).
-    2. First (highest-priority) entry in ProjectWorkspaceServer for the project.
+    2. The project's server with the fewest active runs, ties broken by priority.
+    3. The local platform server.
     """
     run_server_id: int | None = task_run.workspace_server_id  # type: ignore[assignment]
     if run_server_id is not None:
         return run_server_id
 
-    stmt = (
-        select(ProjectWorkspaceServer.workspace_server_id)
-        .where(ProjectWorkspaceServer.project_id == task_run.project_id)
-        .order_by(ProjectWorkspaceServer.priority)
-        .limit(1)
-    )
-    result = await session.execute(stmt)
-    server_id = result.scalar_one_or_none()
+    server_id = await select_workspace_for_run(str(task_run.project_id), session)
     if server_id is not None:
-        return server_id  # type: ignore[return-value]
+        return server_id
 
     # Fallback: use the local platform server if no server is assigned
     fallback = await session.execute(
@@ -78,7 +72,7 @@ async def get_workspace_server(task_run: TaskRun, session: AsyncSession) -> Work
     """Resolve the full WorkspaceServer model for a task run.
 
     Uses TaskRun.workspace_server_id when available; otherwise falls back to
-    the highest-priority server in ProjectWorkspaceServer for the project.
+    the project's least busy server (see ``get_workspace_server_id``).
 
     Raises ValueError if no workspace server is configured.
     """
