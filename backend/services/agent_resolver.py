@@ -31,10 +31,14 @@ if TYPE_CHECKING:
 logger = logging.getLogger("agentickode.agent_resolver")
 
 
-# The fields a flow run fills in the command template of each agent mode.
+# The fields a flow run fills in the command template of each agent mode, with paths like
+# the real ones: a template may index into them, which fails on an empty string.
 _FLOW_TEMPLATE_FIELDS = {
-    "generate": {"prompt_file": ""},
-    "task": {"workspace": "", "instruction_file": ""},
+    "generate": {"prompt_file": "/tmp/tmp.AbCdEfGhIj"},
+    "task": {
+        "workspace": "/home/coder/workspaces/project",
+        "instruction_file": "/tmp/tmp.AbCdEfGhIj",
+    },
 }
 
 
@@ -52,7 +56,7 @@ async def can_run_agent(agent_name: str, mode: str, session: AsyncSession) -> bo
         return False
     try:
         str(template).format(**_FLOW_TEMPLATE_FIELDS[mode])
-    except (KeyError, IndexError, ValueError):
+    except (AttributeError, KeyError, IndexError, TypeError, ValueError):
         return False
     return True
 

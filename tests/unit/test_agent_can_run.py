@@ -28,7 +28,15 @@ async def test_built_in_templates(db_session, agent, mode, expected):
 
 @pytest.mark.parametrize(
     "template,expected",
-    [("claude < {prompt_file}", True), ("claude {unknown_field}", False), ("claude {", False)],
+    [
+        ("claude < {prompt_file}", True),
+        # Valid only for a non-empty path, which is what the adapter always passes.
+        ("claude --root {prompt_file[0]} < {prompt_file}", True),
+        ("claude {unknown_field}", False),
+        ("claude {", False),
+        ("claude {prompt_file.name}", False),
+        ("claude {prompt_file[name]}", False),
+    ],
 )
 async def test_templates_from_agent_settings_are_used(db_session, template, expected):
     db_session.add(
@@ -41,3 +49,16 @@ async def test_templates_from_agent_settings_are_used(db_session, template, expe
     await db_session.commit()
 
     assert await can_run_agent("claude_episodic", "generate", db_session) is expected
+
+
+async def test_task_template_may_index_its_paths(db_session):
+    db_session.add(
+        AgentSettings(
+            agent_name="claude",
+            display_name="Claude",
+            command_templates={"task": "claude {workspace[0]} {instruction_file[0]}"},
+        )
+    )
+    await db_session.commit()
+
+    assert await can_run_agent("claude", "task", db_session) is True
