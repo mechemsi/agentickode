@@ -388,6 +388,7 @@ docker compose -f docker-compose.dev.yml up -d
 | `OPENHANDS_URL` | OpenHands server URL | `http://localhost:3000` |
 | `GITHUB_TOKEN` | GitHub personal access token | — |
 | `GITEA_URL` / `GITEA_TOKEN` | Gitea server URL and token | — |
+| `GIT_HOST_PROVIDERS` | Extra git hosts and their provider, e.g. `ssh.git.example.com=gitea,code.example.com=gitlab`. The `GITEA_URL` host needs no entry. API calls still go to the provider's configured URL | - |
 | `GITLAB_TOKEN` | GitLab personal access token | — |
 | `MAX_CONCURRENT_RUNS` | Max parallel workflow runs | `3` |
 | `APPROVAL_TIMEOUT_HOURS` | Hours before approval times out | `24` |

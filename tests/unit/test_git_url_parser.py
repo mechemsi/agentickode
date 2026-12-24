@@ -6,6 +6,7 @@
 
 import pytest
 
+from backend.config import settings
 from backend.services.git.url_parser import ParsedGitUrl, parse_git_url
 
 # ---------------------------------------------------------------------------
@@ -216,6 +217,110 @@ def test_unknown_host_https() -> None:
 
 
 # ---------------------------------------------------------------------------
+# Self-hosted hosts from settings
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@git.example.org:team/service.git",
+        "git@Git.Example.org:team/service.git",
+        "https://git.example.org/team/service",
+        "https://git.example.org:3000/team/service.git",
+    ],
+)
+def test_configured_gitea_host(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setattr(settings, "gitea_url", "https://git.example.org:3000")
+    result = parse_git_url(url)
+    assert (result.provider, result.owner, result.repo) == ("gitea", "team", "service")
+
+
+def test_host_provider_map(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        settings, "git_host_providers", "code.example.org=gitlab, SSH.example.org = Gitea"
+    )
+    assert parse_git_url("https://code.example.org/team/service").provider == "gitlab"
+    assert parse_git_url("git@ssh.example.org:team/service.git").provider == "gitea"
+    assert parse_git_url("https://other.example.org/team/service").provider == "unknown"
+
+
+def test_host_provider_map_ignores_invalid_entries(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "git_host_providers", "a.example.org=svn,b.example.org,,")
+    assert parse_git_url("https://a.example.org/team/service").provider == "unknown"
+    assert parse_git_url("https://b.example.org/team/service").provider == "unknown"
+
+
+def test_public_host_wins_over_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "gitea_url", "https://github.com")
+    assert parse_git_url("https://github.com/team/service").provider == "github"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "git@code.example.org:team/platform/service.git",
+        "https://code.example.org/team/platform/service.git",
+        "https://code.example.org/team/platform/service/-/tree/main",
+        "https://gitlab.com/team/platform/service",
+    ],
+)
+def test_gitlab_subgroups_stay_in_the_owner(monkeypatch: pytest.MonkeyPatch, url: str) -> None:
+    monkeypatch.setattr(settings, "git_host_providers", "code.example.org=gitlab")
+    result = parse_git_url(url)
+    assert (result.provider, result.owner, result.repo) == ("gitlab", "team/platform", "service")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://gitlab.com/team/service/?ref=main",
+        "https://gitlab.com/team/service/#readme",
+        "https://gitlab.com/team/service.git/?ref=main",
+        "https://gitlab.com/team/service/-/",
+        "https://gitlab.com/%74eam/service.git",
+        "https://gitlab.com/team/%73ervice",
+    ],
+)
+def test_gitlab_url_variants_name_the_same_project(url: str) -> None:
+    result = parse_git_url(url)
+    assert (result.owner, result.repo) == ("team", "service")
+
+
+def test_escaped_characters_stay_as_they_are_for_other_providers() -> None:
+    """Their owner and repo go into API paths unencoded, so a decoded "?" would break out."""
+    result = parse_git_url("https://github.com/own%3Fer/repo")
+    assert (result.owner, result.repo) == ("own%3Fer", "repo")
+
+
+def test_extra_path_is_ignored_for_other_providers() -> None:
+    result = parse_git_url("https://github.com/owner/repo/tree/main")
+    assert (result.owner, result.repo) == ("owner", "repo")
+
+
+@pytest.mark.parametrize(
+    "url,owner",
+    [
+        ("https://git.example.org/gitea/team/service.git", "team"),
+        # Only a whole path segment is the prefix.
+        ("https://git.example.org/gitea-team/service.git", "gitea-team"),
+        # SSH clone paths never carry the installation prefix.
+        ("git@git.example.org:gitea/service.git", "gitea"),
+    ],
+)
+def test_gitea_installation_prefix(monkeypatch: pytest.MonkeyPatch, url: str, owner: str) -> None:
+    monkeypatch.setattr(settings, "gitea_url", "https://git.example.org/gitea/")
+    result = parse_git_url(url)
+    assert (result.provider, result.owner, result.repo) == ("gitea", owner, "service")
+
+
+def test_malformed_gitea_url_does_not_break_other_hosts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(settings, "gitea_url", "https://[git.example.org")
+    result = parse_git_url("https://other.example.org/team/service")
+    assert (result.provider, result.owner, result.repo) == ("unknown", "team", "service")
+
+
+# ---------------------------------------------------------------------------
 # Invalid URLs → ValueError
 # ---------------------------------------------------------------------------
 
@@ -230,6 +335,8 @@ def test_unknown_host_https() -> None:
         "https://github.com/owner",  # missing repo segment
         "https://github.com/",  # missing owner and repo
         "https://github.com",  # no path at all
+        "https://gitlab.com/team/?ref=main",  # missing repo before a query
+        "https://gitlab.com/team//service",  # empty namespace segment
         "git@github.com:owner",  # SSH missing /repo
         "git@github.com:",  # SSH missing owner and repo
     ],
