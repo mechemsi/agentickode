@@ -116,12 +116,19 @@ class TestCreateRun:
         assert resp.status_code == 422
         assert "no-such-agent" in resp.json()["detail"]
 
-    async def test_create_run_accepts_a_custom_agent_from_settings(
+    async def test_create_run_rejects_an_agent_that_exists_only_in_settings(
         self, client: AsyncClient, project, db_session
     ):
+        """No adapter can be built for such a name, whatever templates its row holds."""
         from backend.models import AgentSettings
 
-        db_session.add(AgentSettings(agent_name="my-agent", display_name="My agent"))
+        db_session.add(
+            AgentSettings(
+                agent_name="my-agent",
+                display_name="My agent",
+                command_templates={"task": "cd {workspace} && my-agent {instruction_file}"},
+            )
+        )
         await db_session.commit()
 
         resp = await client.post(
@@ -132,7 +139,30 @@ class TestCreateRun:
                 "agent_override": "my-agent",
             },
         )
-        assert resp.status_code == 201
+        assert resp.status_code == 422
+
+    @pytest.mark.parametrize("bind_flow", [True, False])
+    async def test_create_run_rejects_an_agent_that_cannot_run_the_flow_mode(
+        self, client: AsyncClient, project, db_session, bind_flow
+    ):
+        """The flow is the one named in the request, else the default implement flow."""
+        from backend.models import FlowPrompt
+
+        flow = FlowPrompt(name="gen", flow_type="implement", prompt="x", agent_mode="generate")
+        db_session.add(flow)
+        await db_session.commit()
+
+        resp = await client.post(
+            "/api/runs",
+            json={
+                "project_id": "test-proj",
+                "title": "Wrong mode run",
+                "agent_override": "claude_episodic",
+                "flow_prompt_id": flow.id if bind_flow else None,
+            },
+        )
+        assert resp.status_code == 422
+        assert "generate" in resp.json()["detail"]
 
     async def test_create_run_with_phase_overrides_stored_in_meta(
         self, client: AsyncClient, project, db_session

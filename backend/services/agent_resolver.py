@@ -31,14 +31,30 @@ if TYPE_CHECKING:
 logger = logging.getLogger("agentickode.agent_resolver")
 
 
-async def is_known_agent(agent_name: str, session: AsyncSession) -> bool:
-    """Whether an adapter can be built for this name: built in, or defined in agent settings."""
-    if agent_name in AGENT_COMMANDS or agent_name == "openhands":
+# The fields a flow run fills in the command template of each agent mode.
+_FLOW_TEMPLATE_FIELDS = {
+    "generate": {"prompt_file": ""},
+    "task": {"workspace": "", "instruction_file": ""},
+}
+
+
+async def can_run_agent(agent_name: str, mode: str, session: AsyncSession) -> bool:
+    """Whether an adapter exists for this agent and it has a usable command for the flow mode."""
+    if agent_name == "openhands":
         return True
+    if agent_name not in AGENT_COMMANDS:
+        return False
     result = await session.execute(
-        select(AgentSettings.id).where(AgentSettings.agent_name == agent_name)
+        select(AgentSettings.command_templates).where(AgentSettings.agent_name == agent_name)
     )
-    return result.scalar_one_or_none() is not None
+    template = {**AGENT_COMMANDS[agent_name], **(result.scalar_one_or_none() or {})}.get(mode)
+    if not template:
+        return False
+    try:
+        str(template).format(**_FLOW_TEMPLATE_FIELDS[mode])
+    except (KeyError, IndexError, ValueError):
+        return False
+    return True
 
 
 @dataclass

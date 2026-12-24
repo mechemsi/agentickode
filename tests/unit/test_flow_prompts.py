@@ -114,6 +114,9 @@ class TestRunLevelAgent:
         [
             ({"agent_override": "codex"}, "codex"),
             ({"agent_override": ""}, "claude"),
+            # Stored by versions that never read the override: must not fail the run now.
+            ({"agent_override": "no-such-agent"}, "claude"),
+            ({"agent_override": "claude_episodic"}, "claude"),
             ({}, "claude"),
         ],
     )
