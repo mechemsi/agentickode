@@ -4,7 +4,7 @@ Thank you for your interest in contributing to AgenticKode! This guide will help
 
 ## Contributor License Agreement
 
-All contributors must agree to our [CLA](CLA.md) before contributions can be merged. When you open your first PR, a bot will ask you to confirm your agreement by commenting on the PR.
+All contributors must agree to our [CLA](CLA.md) before contributions can be merged. On your first PR the `cla` check fails and tells you which comment to write on the PR. After that comment it runs again.
 
 ## Getting Started
 
