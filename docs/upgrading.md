@@ -30,6 +30,8 @@ Migrations 040 and 044 delete this data and cannot be undone. The backup below i
    starts the whole task again too.
 2. Write down the prompts and triggers of the templates you wrote yourself.
 3. Keep your `.env`. Stored tokens and secrets can only be read with the same `ENCRYPTION_KEY`.
+   If it is empty, a new key is made at every start, so stored tokens do not survive a restart: have
+   them ready to enter again.
 
 ### Steps
 
@@ -43,8 +45,8 @@ database, so it goes outside the clone, into a file only you can read:
 (
   set -e
   umask 077
-  backup=~/agentickode-backups/before-0.7.0-$(date +%Y%m%d-%H%M%S).sql
   mkdir -p ~/agentickode-backups
+  backup=$(mktemp ~/agentickode-backups/before-0.7.0-$(date +%Y%m%d-%H%M%S)-XXXXXX)
   docker compose -f docker-compose.dev.yml stop backend frontend
   docker compose -f docker-compose.dev.yml exec -T postgres pg_dump -U agentickode agentickode > "$backup"
   tail -n 5 "$backup" | grep -q "PostgreSQL database dump complete"
@@ -55,14 +57,11 @@ database, so it goes outside the clone, into a file only you can read:
 Go on only if the last line says `Saved:`, and note the file name. Every try writes a new file. If you
 try the upgrade again later, keep the first one: it is the one from before the upgrade.
 
-Then upgrade:
+Then get the new version, rebuild and start. The backend migrates the database before it starts:
 
 ```bash
-# Get the new version
 git fetch --tags origin
 git checkout v0.7.0
-
-# Rebuild and start; the backend migrates the database before it starts
 docker compose -f docker-compose.dev.yml up -d --build
 docker compose -f docker-compose.dev.yml logs backend
 ```
@@ -75,28 +74,33 @@ Never add `-v` to `docker compose down`: it deletes the database.
 
 The old version cannot read the upgraded database. This loads the backup into a second database,
 checks it, and only then puts it in place of the upgraded one. It stops at the first error, and until
-the swap the upgraded database is not touched. Put in the file name you noted:
+the swap the upgraded database is not touched. The `038` it compares with is the schema of v0.5.2.
+
+It also deletes the Redis container and its volume, because the Redis 7 of v0.5.2 cannot read what
+Redis 8 wrote. AgenticKode keeps only the list of active runs per server there, which it rebuilds.
+
+Put in the file name you noted:
 
 ```bash
 (
   set -e
-  backup=~/agentickode-backups/before-0.7.0-DATE-TIME.sql
+  backup=~/agentickode-backups/before-0.7.0-DATE-TIME-XXXXXX
+  restore=agentickode_restore_$(date +%Y%m%d_%H%M%S)
   database() { docker compose -f docker-compose.dev.yml exec -T postgres "$@"; }
 
   tail -n 5 "$backup" | grep -q "PostgreSQL database dump complete"
   docker compose -f docker-compose.dev.yml stop backend frontend
 
-  # Load the backup next to the upgraded database; 038 is the schema of v0.5.2
-  database dropdb -U agentickode --if-exists agentickode_restore
-  database createdb -U agentickode agentickode_restore
-  database psql -U agentickode -q -v ON_ERROR_STOP=1 agentickode_restore < "$backup"
-  test "$(database psql -U agentickode -Atc 'SELECT version_num FROM alembic_version' agentickode_restore)" = 038
+  database createdb -U agentickode "$restore"
+  database psql -U agentickode -q -v ON_ERROR_STOP=1 "$restore" < "$backup"
+  test "$(database psql -U agentickode -Atc 'SELECT version_num FROM alembic_version' "$restore")" = 038
 
-  # Swap them, both or neither
   database psql -U agentickode -v ON_ERROR_STOP=1 --single-transaction \
     -c "ALTER DATABASE agentickode RENAME TO agentickode_upgraded_$(date +%Y%m%d_%H%M%S)" \
-    -c "ALTER DATABASE agentickode_restore RENAME TO agentickode" postgres
+    -c "ALTER DATABASE $restore RENAME TO agentickode" postgres
 
+  docker compose -f docker-compose.dev.yml rm --stop --force redis
+  docker volume rm --force agentickode-app_redisdata
   git checkout v0.5.2
   docker compose -f docker-compose.dev.yml up -d --build
   echo "Back on v0.5.2"
@@ -104,7 +108,8 @@ the swap the upgraded database is not touched. Put in the file name you noted:
 ```
 
 If it does not end with `Back on v0.5.2`, the message above says which step failed. Without a message it
-was a check: the backup is incomplete or not from v0.5.2.
+was a check: the backup is incomplete or not from v0.5.2. A failed try can leave a database named
+`agentickode_restore_` and the date behind; delete it with `dropdb`.
 
 Anything done after the upgrade is missing from the old version. The upgraded database stays under its
 new name, `agentickode_upgraded_` and the date, until you delete it with `dropdb`.
