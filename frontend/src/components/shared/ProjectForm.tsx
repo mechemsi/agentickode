@@ -2,7 +2,7 @@
 // Licensed under AGPLv3. See LICENSE file.
 // Commercial licensing: info@mechemsi.com
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { CheckCircle, ChevronDown, ChevronRight, GitBranch, Globe, Info, Key, Link, Server, Tag, XCircle, Zap } from "lucide-react";
 import { parseGitUrl, testConnection } from "../../api";
 import type { GitUrlParseResponse, ProjectConfig, WorkspaceServer } from "../../types";
@@ -112,6 +112,7 @@ export default function ProjectForm({ initial, onSubmit, onCancel, servers = [] 
   const [parsed, setParsed] = useState(false);
   const [providerHost, setProviderHost] = useState("");
   const [connStatus, setConnStatus] = useState<Status | null>(null);
+  const testAttempt = useRef(0);
   const [saveErr, setSaveErr] = useState("");
   const [saving, setSaving] = useState(false);
   // Create mode opens minimal (URL + name); editing shows everything up front.
@@ -152,6 +153,9 @@ export default function ProjectForm({ initial, onSubmit, onCancel, servers = [] 
   };
 
   const handleTestConn = async () => {
+    // Every click counts, also one that tests nothing: a late answer to an older click is dropped.
+    const attempt = ++testAttempt.current;
+    const showResult = (s: Status) => { if (attempt === testAttempt.current) setConnStatus(s); };
     const url = gitUrl.trim();
     if (!url || url === EXAMPLE_GIT_URL) { setConnStatus({ ok: null, msg: "Not tested: enter your repository URL first" }); return; }
     const firstServer = form.workspace_server_ids[0] ?? null;
@@ -159,8 +163,8 @@ export default function ProjectForm({ initial, onSubmit, onCancel, servers = [] 
     setConnStatus(null);
     try {
       const r = await testConnection(firstServer, url);
-      setConnStatus(r.success ? { ok: true, msg: "Repository reachable from the server" } : { ok: false, msg: r.error ?? "Connection failed" });
-    } catch (e) { setConnStatus({ ok: false, msg: e instanceof Error ? e.message : "Connection failed" }); }
+      showResult(r.success ? { ok: true, msg: "Repository reachable from the server" } : { ok: false, msg: r.error ?? "Connection failed" });
+    } catch (e) { showResult({ ok: false, msg: e instanceof Error ? e.message : "Connection failed" }); }
   };
 
   const handleSave = async () => {
