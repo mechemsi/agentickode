@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.6.1] - 2026-06-16
 
+Never tagged or published on its own; ships as part of 0.7.0.
+
 ### Added
 
 - **Production docker-compose overlay** (`docker-compose.prod.yml`) — serves the
@@ -16,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Traefik overlays and leaves backend, Postgres, and Redis inherited unchanged.
 
 ## [0.6.0] - 2026-06-10
+
+Never tagged or published on its own; ships as part of 0.7.0.
 
 Agentic flow prompts become the execution model. Every run is now a single
 agent call — a prompt plus the data AgenticKode fetches — and the legacy

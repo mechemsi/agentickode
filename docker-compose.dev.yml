@@ -45,6 +45,7 @@ services:
     volumes:
       - ./backend:/app/backend
       - ./tests:/app/tests
+      - ./scripts:/app/scripts:ro
       - ./pyproject.toml:/app/pyproject.toml
       - ./alembic.ini:/app/alembic.ini
       - ./alembic:/app/alembic
