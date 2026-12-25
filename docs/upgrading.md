@@ -25,8 +25,9 @@ Migrations 040 and 044 delete this data and cannot be undone. The backup below i
 ### Before you start
 
 1. Let runs finish, or cancel them. A run that was pending, running or waiting for a trigger starts
-   again from the beginning after the upgrade, and so does an old run you approve later: the agent does the
-   whole task again.
+   again from the beginning after the upgrade: the agent does the whole task again. Approve or reject
+   every run that waits for approval first. After the upgrade, approving it or merging its pull request
+   starts the whole task again too.
 2. Write down the prompts and triggers of the templates you wrote yourself.
 3. Keep your `.env`. Stored tokens and secrets can only be read with the same `ENCRYPTION_KEY`.
 
