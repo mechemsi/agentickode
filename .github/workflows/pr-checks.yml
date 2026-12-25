@@ -118,7 +118,7 @@ jobs:
 
             // If under limits, remove existing comment if any
             if (status === 'pass') {
-              const { data: comments } = await github.rest.issues.listComments({
+              const { data: comments } = !isSameRepo ? { data: [] } : await github.rest.issues.listComments({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: context.issue.number,
@@ -260,7 +260,7 @@ jobs:
             const headsOutput = process.env.HEADS_OUTPUT;
             const hasIssues = behindStatus === 'behind' || headsExit !== 0;
 
-            const { data: comments } = await github.rest.issues.listComments({
+            const { data: comments } = !isSameRepo ? { data: [] } : await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
@@ -432,7 +432,7 @@ jobs:
             const isSameRepo = process.env.IS_SAME_REPO === 'true';
             const hasIssues = process.env.HAS_ISSUES === 'true';
 
-            const { data: comments } = await github.rest.issues.listComments({
+            const { data: comments } = !isSameRepo ? { data: [] } : await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
@@ -613,7 +613,7 @@ jobs:
             const frontendChanged = process.env.FRONTEND_CHANGED === 'true';
             const hasAnyIssues = backendHasIssues || frontendHasIssues;
 
-            const { data: comments } = await github.rest.issues.listComments({
+            const { data: comments } = !isSameRepo ? { data: [] } : await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,

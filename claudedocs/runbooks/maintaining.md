@@ -1,3 +1,7 @@
+---
+title: Maintaining AgenticKode
+---
+
 # Maintaining AgenticKode
 
 ## Checks on pull requests from forks
