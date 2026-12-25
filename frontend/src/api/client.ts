@@ -30,6 +30,16 @@ export async function post<T>(path: string, body?: unknown): Promise<T> {
   return res.json();
 }
 
+/** POST that answers without a body (204). The message is meant for the user. */
+export async function postEmpty(path: string, body?: unknown): Promise<void> {
+  const res = await fetch(`${BASE}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  if (!res.ok) throw new Error(await parseErrorDetail(res));
+}
+
 export async function put<T>(path: string, body: unknown): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
     method: "PUT",

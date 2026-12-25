@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import shlex
 import time
 from dataclasses import dataclass, field
 
@@ -58,7 +59,7 @@ async def poll_stream(
     # Read new lines from remote JSONL file
     offset = max(last_offset, 1)
     stdout, _, rc = await ssh.run_command(
-        f"tail -n +{offset} {jsonl_path} 2>/dev/null | head -500",
+        f"tail -n +{offset} {shlex.quote(jsonl_path)} 2>/dev/null | head -500",
         timeout=15,
     )
 
@@ -120,7 +121,7 @@ async def check_stall(
     ``stall_timeout_seconds``, indicating the agent may be stalled.
     """
     stdout, _, rc = await ssh.run_command(
-        f"stat -c %Y {jsonl_path} 2>/dev/null",
+        f"stat -c %Y {shlex.quote(jsonl_path)} 2>/dev/null",
         timeout=10,
     )
     if rc != 0 or not stdout.strip():

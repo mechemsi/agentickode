@@ -6,6 +6,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Route, Routes } from "react-router-dom";
 import "./index.css";
+import AuthGate from "./components/shared/AuthGate";
 import { ConfirmProvider } from "./components/shared/ConfirmDialog";
 import { ToastProvider } from "./components/shared/Toast";
 import AgentSettingsPage from "./pages/AgentSettings";
@@ -22,30 +23,32 @@ import Nav from "./components/shared/Nav";
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <BrowserRouter>
-      <ConfirmProvider>
-        <ToastProvider>
-          <div className="min-h-screen flex flex-col">
-            <Nav />
-            <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6">
-              <ErrorBoundary>
-              <Routes>
-                <Route path="/" element={<Dashboard />} />
-                <Route path="/runs/new" element={<NewRun />} />
-                <Route path="/runs/:id" element={<RunDetail />} />
-                <Route path="/projects" element={<Projects />} />
-                <Route path="/workspace-servers" element={<WorkspaceServers />} />
-                <Route path="/gpu-dashboard" element={<GpuDashboard />} />
-                <Route path="/agents" element={<AgentSettingsPage />} />
-                <Route path="/chat" element={<Chat />} />
-                <Route path="/chat/:sessionId" element={<Chat />} />
-                <Route path="/settings" element={<Settings />} />
-              </Routes>
-              </ErrorBoundary>
-            </main>
-          </div>
-        </ToastProvider>
-      </ConfirmProvider>
-    </BrowserRouter>
+    <AuthGate>
+      <BrowserRouter>
+        <ConfirmProvider>
+          <ToastProvider>
+            <div className="min-h-screen flex flex-col">
+              <Nav />
+              <main className="flex-1 max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 py-6">
+                <ErrorBoundary>
+                <Routes>
+                  <Route path="/" element={<Dashboard />} />
+                  <Route path="/runs/new" element={<NewRun />} />
+                  <Route path="/runs/:id" element={<RunDetail />} />
+                  <Route path="/projects" element={<Projects />} />
+                  <Route path="/workspace-servers" element={<WorkspaceServers />} />
+                  <Route path="/gpu-dashboard" element={<GpuDashboard />} />
+                  <Route path="/agents" element={<AgentSettingsPage />} />
+                  <Route path="/chat" element={<Chat />} />
+                  <Route path="/chat/:sessionId" element={<Chat />} />
+                  <Route path="/settings" element={<Settings />} />
+                </Routes>
+                </ErrorBoundary>
+              </main>
+            </div>
+          </ToastProvider>
+        </ConfirmProvider>
+      </BrowserRouter>
+    </AuthGate>
   </StrictMode>,
 );

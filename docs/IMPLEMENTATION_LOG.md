@@ -4,6 +4,17 @@ Persistent record of what was built, when, and by whom.
 
 ---
 
+## 2026-12-25 - Login with one admin password, and API tokens
+
+- `backend/api/auth_gate.py` - ASGI middleware in front of every route, WebSocket and the MCP app;
+  what stays open is listed in `backend/services/auth/access.py`
+- `backend/services/auth/` - password hashing, first password at startup, login limit, and the token
+  AgenticKode uses for its own API (made in `docker-entrypoint.sh`)
+- `backend/api/auth.py`, `backend/models/auth.py`, migration 045 - sessions and API tokens
+- Frontend: `AuthGate`, `Login`, and Settings > Access
+- Known limits: an open terminal or stream stays connected after a logout; the login limit and the
+  internal token expect one backend process
+
 ## 2026-06-05 — Remove the roles abstraction (v0.5.2+)
 
 **Commits**: `323480a` (backend), `c9d108a` (frontend + drop migration)

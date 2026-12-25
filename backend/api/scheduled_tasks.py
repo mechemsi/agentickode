@@ -20,6 +20,7 @@ from backend.schemas.scheduled_tasks import (
     ScheduledTaskOut,
     ScheduledTaskUpdate,
 )
+from backend.services.auth.local_runs import refuse_local_runs_to_terminals
 from backend.services.cron_parser import next_occurrence
 from backend.services.run_factory import create_task_run
 
@@ -54,6 +55,7 @@ async def create_scheduled_task(
     project = await project_repo.get_by_id(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
+    await refuse_local_runs_to_terminals(db, project_id)
 
     now = datetime.now(UTC)
     task = ScheduledTask(
@@ -80,6 +82,7 @@ async def update_scheduled_task(
     task = await repo.get_by_id(task_id)
     if not task:
         raise HTTPException(404, "Scheduled task not found")
+    await refuse_local_runs_to_terminals(db, task.project_id)
 
     updates = body.model_dump(exclude_unset=True)
     for key, value in updates.items():
@@ -125,6 +128,7 @@ async def trigger_scheduled_task(
     project = await project_repo.get_by_id(task.project_id)
     if not project:
         raise HTTPException(404, "Project not found")
+    await refuse_local_runs_to_terminals(db, task.project_id)
 
     run_task_id = f"sched-{task.id}-{uuid.uuid4().hex[:8]}"
     run = create_task_run(

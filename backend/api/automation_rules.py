@@ -17,9 +17,20 @@ from backend.schemas.automation_rules import (
     AutomationRuleOut,
     AutomationRuleUpdate,
 )
+from backend.services.auth.local_runs import refuse_local_runs_to_terminals
+from backend.services.auth.terminal_request import refuse_to_terminals
 
 logger = logging.getLogger("agentickode.api.automation_rules")
 router = APIRouter(tags=["automation-rules"])
+
+
+async def _refuse_to_terminals(rule: AutomationRule, db: AsyncSession) -> None:
+    """The engine carries a rule out later, without the limits of the token that made it."""
+    if rule.action_type == "send_to_session":
+        refuse_to_terminals("rules that type into a terminal")
+    if rule.action_type == "create_run":
+        config = rule.action_config or {}
+        await refuse_local_runs_to_terminals(db, config.get("project_id") or rule.project_id)
 
 
 def _get_repo(db: AsyncSession = Depends(get_db)) -> AutomationRuleRepository:
@@ -52,6 +63,7 @@ async def create_automation_rule(
         cooldown_seconds=body.cooldown_seconds,
         enabled=body.enabled,
     )
+    await _refuse_to_terminals(rule, db)
     rule = await repo.create(rule)
     await db.commit()
     await db.refresh(rule)
@@ -71,6 +83,7 @@ async def update_automation_rule(
 
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(rule, key, value)
+    await _refuse_to_terminals(rule, db)
 
     await db.commit()
     await db.refresh(rule)

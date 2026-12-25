@@ -8,8 +8,6 @@ import {
   ChevronDown,
   ChevronRight,
   ClipboardCopy,
-  Eye,
-  EyeOff,
   FolderOpen,
   GitBranch,
   History,
@@ -167,7 +165,6 @@ export default function WorkspaceServers() {
   const [deployLoading, setDeployLoading] = useState(false);
   const [workerPassword, setWorkerPassword] = useState("");
   const [workerPasswordLoading, setWorkerPasswordLoading] = useState(false);
-  const [showPassword, setShowPassword] = useState<number | null>(null);
   const [terminalUser, setTerminalUser] = useState<Record<number, string>>({});
   const [busyAction, setBusyAction] = useState<string | null>(null); // "test-3", "scan-3", etc.
   const [initialLoading, setInitialLoading] = useState(true);
@@ -320,7 +317,8 @@ export default function WorkspaceServers() {
     try {
       const result = await setWorkerUserPassword(id, workerPassword);
       if (result.success) {
-        toast.success("Worker user password set");
+        if (result.warning) toast.warning(result.warning);
+        else toast.success("Worker user password set");
         setWorkerPassword("");
         load();
       } else {
@@ -360,7 +358,7 @@ export default function WorkspaceServers() {
             port: s.port,
             username: s.username,
             ssh_key_path: s.ssh_key_path || "",
-            worker_user: s.worker_user || "coder",
+            worker_user: s.worker_user || "",
             workspace_root: s.workspace_root || "",
             workspace_folders: s.workspace_folders ?? [],
           }}
@@ -734,34 +732,10 @@ export default function WorkspaceServers() {
               {s.worker_user && (
                 <div className="mt-3 pt-3 border-t border-gray-700/40">
                   <span className="text-xs font-medium text-gray-300">Worker User Password</span>
-                  {s.worker_user_password && (
-                    <div className="flex items-center gap-2 mt-1.5">
-                      <code className="text-xs text-gray-300 bg-gray-950/60 border border-gray-800/50 rounded px-2 py-1 font-mono">
-                        {showPassword === s.id ? s.worker_user_password : "••••••••"}
-                      </code>
-                      <button
-                        onClick={() => setShowPassword(showPassword === s.id ? null : s.id)}
-                        className="text-xs text-gray-400 hover:text-white p-1 rounded hover:bg-gray-700/50 transition-colors"
-                        title={showPassword === s.id ? "Hide password" : "Show password"}
-                      >
-                        {showPassword === s.id ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
-                      </button>
-                      <button
-                        onClick={() => {
-                          navigator.clipboard.writeText(s.worker_user_password!);
-                          toast.success("Password copied");
-                        }}
-                        className="text-xs text-gray-400 hover:text-white inline-flex items-center gap-1 p-1 rounded hover:bg-gray-700/50 transition-colors"
-                        title="Copy password"
-                      >
-                        <ClipboardCopy className="w-3 h-3" />
-                      </button>
-                    </div>
-                  )}
                   <div className="flex items-center gap-2 mt-2">
                     <input
                       type="password"
-                      placeholder={s.worker_user_password ? "Change password" : "Set password for VS Code SSH"}
+                      placeholder="New password for VS Code SSH"
                       value={workerPassword}
                       onChange={(e) => setWorkerPassword(e.target.value)}
                       onKeyDown={(e) => {

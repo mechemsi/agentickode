@@ -22,7 +22,7 @@ Manage projects on the AgenticKode platform.
 ### List Projects
 
 ```bash
-curl -s http://localhost:8000/api/projects | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/projects | python3 -c "
 import json, sys
 projects = json.load(sys.stdin)
 if not projects:
@@ -42,7 +42,7 @@ else:
 Find by slug, then fetch by project_id:
 
 ```bash
-curl -s http://localhost:8000/api/projects | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/projects | python3 -c "
 import json, sys
 projects = json.load(sys.stdin)
 slug = '<SLUG>'
@@ -68,7 +68,7 @@ print(f'  Mode:     {auto.get(\"execution_mode\", \"structured\")}')
 ### Check Workspace Readiness
 
 ```bash
-curl -s http://localhost:8000/api/projects/<PROJECT_ID>/workspace-readiness | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/projects/<PROJECT_ID>/workspace-readiness | python3 -c "
 import json, sys
 data = json.load(sys.stdin)
 print(f'Workspace readiness for {data[\"project_id\"]}:')
@@ -89,7 +89,7 @@ Ask the user for:
 Then parse the URL first:
 
 ```bash
-curl -s -X POST http://localhost:8000/api/projects/parse-git-url \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/projects/parse-git-url \
   -H "Content-Type: application/json" \
   -d '{"git_url": "<GIT_URL>"}' | python3 -c "
 import json, sys
@@ -103,7 +103,7 @@ print(f'Slug:     {r[\"suggested_slug\"]}')
 Then create:
 
 ```bash
-curl -s -X POST http://localhost:8000/api/projects \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/projects \
   -H "Content-Type: application/json" \
   -d '{
     "project_id": "<SUGGESTED_ID>",
@@ -120,7 +120,7 @@ curl -s -X POST http://localhost:8000/api/projects \
 ### Update Project
 
 ```bash
-curl -s -X PUT http://localhost:8000/api/projects/<PROJECT_ID> \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X PUT http://localhost:8000/api/projects/<PROJECT_ID> \
   -H "Content-Type: application/json" \
   -d '{<FIELDS_TO_UPDATE>}'
 ```

@@ -7,7 +7,14 @@
 import pytest
 from httpx import AsyncClient
 
+from backend.config import settings
 from backend.models import ProjectConfig
+
+
+@pytest.fixture(autouse=True)
+def _signed_requests(client, monkeypatch):
+    monkeypatch.setattr(settings, "gitlab_webhook_secret", "topsecret")
+    client.headers["X-Gitlab-Token"] = "topsecret"
 
 
 @pytest.fixture()

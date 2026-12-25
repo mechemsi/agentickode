@@ -87,7 +87,6 @@ async def test_export_full_redacted(db_session: AsyncSession):
     assert len(entities["workspace_servers"]) == 1
     ws = entities["workspace_servers"][0]
     assert ws["name"] == "ws-01"
-    assert ws["worker_user_password"] == REDACTED
     assert "id" not in ws
     assert "status" not in ws
 
@@ -114,9 +113,17 @@ async def test_export_encrypted(db_session: AsyncSession):
     assert inner["secret_mode"] == "encrypted"
     assert "encryption_salt" in inner
 
-    ws = inner["entities"]["workspace_servers"][0]
-    assert ws["worker_user_password"] != "secret-pw"
-    assert ws["worker_user_password"] != REDACTED
+    secret = inner["entities"]["notification_channels"][0]["config"]["bot_token"]
+    assert secret not in (REDACTED, "tok-secret")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", [SecretMode.plaintext, SecretMode.encrypted, SecretMode.redacted])
+async def test_worker_password_is_in_no_export(db_session: AsyncSession, mode: SecretMode):
+    await _seed(db_session)
+    envelope = await ExportService(db_session).export_config(secret_mode=mode, password="test")
+    assert "worker_user_password" not in str(envelope)
+    assert "secret-pw" not in str(envelope)
 
 
 @pytest.mark.asyncio

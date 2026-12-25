@@ -45,6 +45,12 @@ class WorkspaceServerRepository:
         )
         return result.scalar_one_or_none()
 
+    async def list_with_plain_password(self) -> list[WorkspaceServer]:
+        result = await self._session.execute(
+            select(WorkspaceServer).where(WorkspaceServer.worker_user_password.is_not(None))
+        )
+        return list(result.scalars().all())
+
     async def create(self, server: WorkspaceServer) -> WorkspaceServer:
         self._session.add(server)
         await self._session.commit()

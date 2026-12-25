@@ -23,13 +23,15 @@ from backend.cli.workspace import workspace
     default="http://localhost:8000",
     help="Platform API URL.",
 )
+@click.option("--token", envvar="AGENTICKODE_TOKEN", default="", help="API token from Settings.")
 @click.option("--json", "json_output", is_flag=True, help="Output as JSON.")
 @click.option("--quiet", is_flag=True, help="Minimal output (IDs only).")
 @click.pass_context
-def cli(ctx: click.Context, url: str, json_output: bool, quiet: bool) -> None:
+def cli(ctx: click.Context, url: str, token: str, json_output: bool, quiet: bool) -> None:
     """AgenticKode — AI coding automation platform CLI."""
     ctx.ensure_object(dict)
     ctx.obj["url"] = url.rstrip("/")
+    ctx.obj["token"] = token
     ctx.obj["json"] = json_output
     ctx.obj["quiet"] = quiet
 

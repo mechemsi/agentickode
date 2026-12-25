@@ -22,7 +22,7 @@ Launch an AI agent on a project's workspace server with automatic readiness chec
 If no project specified, list and ask:
 
 ```bash
-curl -s http://localhost:8000/api/projects | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/projects | python3 -c "
 import json, sys
 for p in json.load(sys.stdin):
     ws = len(p.get('workspace_server_ids', []))
@@ -35,7 +35,7 @@ Only show projects that have workspace servers assigned.
 ### Step 2: Check Workspace Readiness
 
 ```bash
-curl -s http://localhost:8000/api/projects/<PROJECT_ID>/workspace-readiness | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/projects/<PROJECT_ID>/workspace-readiness | python3 -c "
 import json, sys
 data = json.load(sys.stdin)
 for w in data['workspaces']:
@@ -52,7 +52,7 @@ for w in data['workspaces']:
 ### Step 4: Create Session
 
 ```bash
-curl -s -X POST http://localhost:8000/api/sessions \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/sessions \
   -H "Content-Type: application/json" \
   -d '{
     "workspace_server_id": <SERVER_ID>,
@@ -72,7 +72,7 @@ Default agent is `claude`. Default user_context is `root`.
 Extract session details and report to user:
 
 ```bash
-curl -s http://localhost:8000/api/sessions/<SESSION_ID> | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/sessions/<SESSION_ID> | python3 -c "
 import json, sys
 s = json.load(sys.stdin)
 print(f'Session created:')

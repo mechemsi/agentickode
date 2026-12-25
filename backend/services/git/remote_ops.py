@@ -7,17 +7,27 @@
 from __future__ import annotations
 
 import logging
+import re
 import shlex
 import time
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from backend.services.command_values import validate_git_ref
 from backend.services.workspace.ssh_service import SSHCommandError
 
 if TYPE_CHECKING:
     from backend.services.workspace.command_executor import CommandExecutor
 
 logger = logging.getLogger("agentickode.remote_git_ops")
+
+
+# How git and ssh say that the login is missing or wrong
+_NO_ACCESS = re.compile(
+    r"Permission denied|could not read (Username|Password)|Authentication failed"
+    r"|Host key verification failed|Invalid username or",
+    re.IGNORECASE,
+)
 
 
 class RemoteGitError(RuntimeError):
@@ -40,6 +50,15 @@ class RemoteGitOps:
     def server_label(self) -> str:
         return f"{self._ssh.hostname}:{self._ssh.port}"
 
+    def _hint(self, stderr: str) -> str:
+        if self._ssh.username == "root" or not _NO_ACCESS.search(stderr):
+            return ""
+        return (
+            f"\nGit ran as the user '{self._ssh.username}', with that user's own keys. Enter a token "
+            "for the project under Git connections, or sync the Worker user under Servers to copy "
+            "the SSH key of root."
+        )
+
     async def run_git(self, args: list[str], cwd: str, timeout: int = 120) -> GitResult:
         """Run a git command on the remote server."""
         quoted_args = " ".join(shlex.quote(a) for a in args)
@@ -59,7 +78,7 @@ class RemoteGitOps:
         if rc != 0:
             raise RemoteGitError(
                 f"{label} on {self.server_label} failed (rc={rc}, {elapsed:.1f}s): "
-                f"{stderr.strip()[:300]}"
+                f"{stderr.strip()[:300]}{self._hint(stderr)}"
             )
         logger.debug("%s completed in %.1fs", label, elapsed)
         return GitResult(stdout=stdout, stderr=stderr)
@@ -83,6 +102,7 @@ class RemoteGitOps:
 
     async def pull(self, dest: str, branch: str = "main") -> None:
         """Pull latest using the server's own remote config (no URL rewrite)."""
+        validate_git_ref(branch)
         await self._mark_safe_directory(dest)
         await self._remove_index_lock(dest)
         await self.run_git(["clean", "-fd"], cwd=dest)
@@ -102,11 +122,12 @@ class RemoteGitOps:
 
     async def clone(self, repo_url: str, dest: str, branch: str = "main") -> None:
         """Clone a repo into dest."""
+        validate_git_ref(branch)
         parent = dest.rsplit("/", 1)[0] if "/" in dest else "."
         await self.mkdir(parent)
         cmd = (
             f"cd {shlex.quote(parent)} && "
-            f"git clone --branch {shlex.quote(branch)} "
+            f"git clone --branch {shlex.quote(branch)} -- "
             f"{shlex.quote(repo_url)} {shlex.quote(dest)}"
         )
         try:
@@ -114,7 +135,10 @@ class RemoteGitOps:
         except SSHCommandError:
             raise
         if rc != 0:
-            raise RemoteGitError(f"git clone on {self.server_label} failed: {stderr.strip()[:300]}")
+            raise RemoteGitError(
+                f"git clone on {self.server_label} failed: "
+                f"{stderr.strip()[:300]}{self._hint(stderr)}"
+            )
 
     async def clone_or_pull(self, repo_url: str, dest: str, branch: str = "main") -> None:
         """Clone a repo if dest doesn't exist, otherwise fetch and reset."""

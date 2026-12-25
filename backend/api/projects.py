@@ -5,6 +5,7 @@
 """Project config CRUD."""
 
 import contextlib
+import shlex
 from urllib.parse import urlparse
 
 import httpx
@@ -25,11 +26,14 @@ from backend.schemas.projects import (
     WorkspaceReadinessItem,
     WorkspaceReadinessResponse,
 )
+from backend.services.auth.local_runs import refuse_local_servers_to_terminals
+from backend.services.auth.terminal_request import refuse_to_terminals
+from backend.services.command_values import quote_path, validate_git_url
 from backend.services.encryption import encrypt_value
 from backend.services.git.repo_info import get_default_branch, get_default_branch_via_ssh
 from backend.services.git.url_parser import parse_git_url
 from backend.services.http_client import get_http_client
-from backend.services.workspace.command_executor import executor_for_server
+from backend.services.workspace.worker_executor import worker_executor
 
 router = APIRouter(tags=["projects"])
 
@@ -116,8 +120,8 @@ async def parse_git_url_endpoint(
         server_repo = WorkspaceServerRepository(db)
         server = await server_repo.get_by_id(body.workspace_server_id)
         if server:
-            ssh = executor_for_server(server)
             with contextlib.suppress(Exception):
+                ssh = worker_executor(server)
                 default_branch = await get_default_branch_via_ssh(ssh, body.git_url)
 
     # Fallback: direct provider HTTP API
@@ -164,10 +168,15 @@ async def test_connection_endpoint(
     if not server:
         raise HTTPException(status_code=404, detail="Workspace server not found")
 
-    ssh = executor_for_server(server)
+    try:
+        git_url = validate_git_url(body.git_url)
+    except ValueError as exc:
+        return TestConnectionResponse(success=False, error=str(exc))
+
+    ssh = worker_executor(server)
     try:
         stdout, stderr, exit_code = await ssh.run_command(
-            f"git ls-remote {body.git_url} HEAD",
+            f"git ls-remote -- {shlex.quote(git_url)} HEAD",
             timeout=10,
         )
         if exit_code == 0:
@@ -208,10 +217,10 @@ async def check_workspace_readiness(
             root = server.workspace_root or "/home/workspace"
             expected_path = f"{root}/{raw_path}".rstrip("/")
 
-        ssh = executor_for_server(server)
         try:
+            ssh = worker_executor(server, project.worker_user_override)
             stdout, _stderr, _rc = await ssh.run_command(
-                f"test -d {expected_path}/.git && echo 'exists' || echo 'missing'",
+                f"test -d {quote_path(f'{expected_path}/.git')} && echo 'exists' || echo 'missing'",
                 timeout=10,
             )
             if "exists" in stdout:
@@ -259,11 +268,33 @@ async def get_project(
     return _project_out(project)
 
 
+# The rest decides as which user, where and from which repository a run works.
+_TERMINAL_MAY_CHANGE = {"autonomy_config"}
+_TERMINAL_MAY_CREATE = {
+    "project_id",
+    "project_slug",
+    "repo_owner",
+    "repo_name",
+    "default_branch",
+    "git_provider",
+    "workspace_server_ids",
+}
+
+
+def _refuse_other_fields_to_terminals(
+    body: ProjectConfigCreate | ProjectConfigUpdate, allowed: set[str]
+) -> None:
+    for field in sorted(body.model_fields_set - allowed):
+        refuse_to_terminals(f"setting {field}")
+
+
 @router.post("/projects", response_model=ProjectConfigOut, status_code=201)
 async def create_project(
     body: ProjectConfigCreate,
     repo: ProjectConfigRepository = Depends(_get_repo),
 ):
+    _refuse_other_fields_to_terminals(body, _TERMINAL_MAY_CREATE)
+    await refuse_local_servers_to_terminals(repo._session, body.workspace_server_ids)
     existing = await repo.get_by_id(body.project_id)
     if existing:
         raise HTTPException(409, "Project already exists")
@@ -279,7 +310,7 @@ async def create_project(
             raise HTTPException(422, f"Workspace server {first_server_id} not found")
 
         git_url = f"git@{_provider_host(body.git_provider)}:{body.repo_owner}/{body.repo_name}.git"
-        ssh = executor_for_server(server)
+        ssh = worker_executor(server)
         try:
             detected_branch = await get_default_branch_via_ssh(ssh, git_url)
         except Exception as exc:
@@ -333,6 +364,7 @@ async def update_project(
     project = await repo.get_by_id(project_id)
     if not project:
         raise HTTPException(404, "Project not found")
+    _refuse_other_fields_to_terminals(body, _TERMINAL_MAY_CHANGE)
     data = body.model_dump(exclude_unset=True)
     # Encrypt git_provider_token if provided
     raw_token = data.pop("git_provider_token", None)
@@ -352,6 +384,8 @@ async def delete_project(
     project_id: str,
     repo: ProjectConfigRepository = Depends(_get_repo),
 ):
+    # Made again under the same id it could have another repository and server
+    refuse_to_terminals("deleting a project")
     project = await repo.get_by_id(project_id)
     if not project:
         raise HTTPException(404, "Project not found")

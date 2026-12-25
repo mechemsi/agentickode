@@ -16,9 +16,11 @@ import asyncssh
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from sqlalchemy import select
 
+from backend.api.ws_sending import send_until_closed
 from backend.database import async_session
 from backend.models import ProjectWorkspaceServer, TaskRun, WorkspaceServer
 from backend.models.local_sessions import LocalTerminalSession
+from backend.services.command_values import quote_path, validate_name
 from backend.services.workspace.platform_user import get_platform_run_as_user
 from backend.services.workspace.ssh_service import SSHService
 from backend.worker.broadcaster import broadcaster
@@ -35,6 +37,11 @@ logger = logging.getLogger("agentickode.ws")
 router = APIRouter()
 
 
+async def _send_all(websocket: WebSocket, queue: asyncio.Queue[dict]) -> None:
+    while True:
+        await websocket.send_text(json.dumps(await queue.get()))
+
+
 @router.websocket("/ws/runs/{run_id}/logs")
 async def ws_run_logs(websocket: WebSocket, run_id: int):
     """Stream logs for a specific run in real-time."""
@@ -42,11 +49,7 @@ async def ws_run_logs(websocket: WebSocket, run_id: int):
     queue: asyncio.Queue[dict] = asyncio.Queue()
     broadcaster.subscribe_run(run_id, queue)
     try:
-        while True:
-            msg = await queue.get()
-            await websocket.send_text(json.dumps(msg))
-    except WebSocketDisconnect:
-        pass
+        await send_until_closed(websocket, _send_all(websocket, queue))
     finally:
         broadcaster.unsubscribe_run(run_id, queue)
 
@@ -58,11 +61,7 @@ async def ws_global_events(websocket: WebSocket):
     queue: asyncio.Queue[dict] = asyncio.Queue()
     broadcaster.subscribe_global(queue)
     try:
-        while True:
-            msg = await queue.get()
-            await websocket.send_text(json.dumps(msg))
-    except WebSocketDisconnect:
-        pass
+        await send_until_closed(websocket, _send_all(websocket, queue))
     finally:
         broadcaster.unsubscribe_global(queue)
 
@@ -175,7 +174,7 @@ async def ws_terminal(websocket: WebSocket, server_id: int, user: str | None = N
     # Determine shell command based on user selection
     shell_cmd = "bash"
     if user == "worker" and server.worker_user:
-        shell_cmd = f"runuser -l {server.worker_user} -c {shlex.quote('bash')}"
+        shell_cmd = f"runuser -l {shlex.quote(server.worker_user)} -c {shlex.quote('bash')}"
 
     try:
         process = await conn.create_process(
@@ -348,13 +347,15 @@ async def ws_run_terminal(websocket: WebSocket, run_id: int):
     run_session_id = coding_results.get("session_id")
 
     if run_session_id:
-        shell_cmd = f"cd {full_path} && claude --resume {run_session_id}"
+        shell_cmd = (
+            f"cd {quote_path(full_path)} && claude --resume {shlex.quote(str(run_session_id))}"
+        )
     else:
-        shell_cmd = f"cd {full_path} && bash"
+        shell_cmd = f"cd {quote_path(full_path)} && bash"
 
     worker_user = server.worker_user
     if worker_user:
-        shell_cmd = f"runuser -l {worker_user} -c {shlex.quote(shell_cmd)}"
+        shell_cmd = f"runuser -l {shlex.quote(worker_user)} -c {shlex.quote(shell_cmd)}"
 
     try:
         process = await conn.create_process(
@@ -523,6 +524,11 @@ async def ws_session_terminal(websocket: WebSocket, session_id: str):
 @router.websocket("/ws/local-terminal/{agent_name}")
 async def ws_local_terminal(websocket: WebSocket, agent_name: str):
     """Legacy endpoint — creates a new ephemeral terminal. Use /ws/local-terminal-attach instead."""
+    try:
+        validate_name(agent_name)
+    except ValueError:
+        await websocket.close(code=1008, reason="Invalid agent name")
+        return
     async with async_session() as db:
         run_as_user = await get_platform_run_as_user(db)
     await _attach_to_tmux(
@@ -569,6 +575,7 @@ async def _attach_to_tmux(
     import termios
 
     await websocket.accept()
+    tmux_target = shlex.quote(tmux_name)
 
     env = {
         **os.environ,
@@ -578,7 +585,7 @@ async def _attach_to_tmux(
 
     # Check if tmux session exists
     check = await asyncio.create_subprocess_shell(
-        _runuser(f"tmux has-session -t {tmux_name} 2>/dev/null", run_as_user),
+        _runuser(f"tmux has-session -t {tmux_target} 2>/dev/null", run_as_user),
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -589,7 +596,7 @@ async def _attach_to_tmux(
         # Create tmux with shell, then launch agent inside
         agent_launch = "claude --permission-mode auto" if agent_name == "claude" else agent_name
         proc = await asyncio.create_subprocess_shell(
-            _runuser(f"tmux new-session -d -s {tmux_name} -x 120 -y 40", run_as_user),
+            _runuser(f"tmux new-session -d -s {tmux_target} -x 120 -y 40", run_as_user),
             env=env,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
@@ -604,7 +611,9 @@ async def _attach_to_tmux(
             return
         # Send the agent launch command into the shell
         await asyncio.create_subprocess_shell(
-            _runuser(f"tmux send-keys -t {tmux_name} '{agent_launch}' Enter", run_as_user),
+            _runuser(
+                f"tmux send-keys -t {tmux_target} {shlex.quote(agent_launch)} Enter", run_as_user
+            ),
             env=env,
         )
     elif not tmux_exists:
@@ -618,7 +627,7 @@ async def _attach_to_tmux(
     master_fd, slave_fd = pty.openpty()
 
     attach_proc = await asyncio.create_subprocess_shell(
-        _runuser(f"tmux attach-session -t {tmux_name}", run_as_user),
+        _runuser(f"tmux attach-session -t {tmux_target}", run_as_user),
         stdin=slave_fd,
         stdout=slave_fd,
         stderr=slave_fd,
@@ -649,12 +658,14 @@ async def _attach_to_tmux(
                 if msg.get("type") == "input":
                     os.write(master_fd, msg["data"].encode("utf-8"))
                 elif msg.get("type") == "resize":
-                    cols = msg.get("cols", 120)
-                    rows = msg.get("rows", 40)
+                    cols = int(msg.get("cols", 120))
+                    rows = int(msg.get("rows", 40))
                     winsize = struct.pack("HHHH", rows, cols, 0, 0)
                     fcntl.ioctl(master_fd, termios.TIOCSWINSZ, winsize)
                     await asyncio.create_subprocess_shell(
-                        f"tmux resize-window -t {tmux_name} -x {cols} -y {rows}",
+                        _runuser(
+                            f"tmux resize-window -t {tmux_target} -x {cols} -y {rows}", run_as_user
+                        ),
                         env=env,
                     )
         except WebSocketDisconnect:
@@ -670,4 +681,6 @@ async def _attach_to_tmux(
         os.close(master_fd)
         attach_proc.kill()
         if cleanup_on_close:
-            await asyncio.create_subprocess_shell(f"tmux kill-session -t {tmux_name} 2>/dev/null")
+            await asyncio.create_subprocess_shell(
+                _runuser(f"tmux kill-session -t {tmux_target} 2>/dev/null", run_as_user)
+            )

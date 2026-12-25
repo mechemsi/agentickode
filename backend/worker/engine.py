@@ -363,7 +363,7 @@ class WorkerEngine:
                     try:
                         list_cmd = "tmux list-sessions -F '#{session_name}' 2>/dev/null || true"
                         if user and user != "root":
-                            list_cmd = f"runuser -l {user} -c {shlex.quote(list_cmd)}"
+                            list_cmd = f"runuser -l {shlex.quote(user)} -c {shlex.quote(list_cmd)}"
                         stdout, _stderr, _exit_code = await ssh.run_command(list_cmd)
                         if stdout.strip():
                             active_tmux.update(stdout.strip().split("\n"))

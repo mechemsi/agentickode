@@ -6,6 +6,8 @@
 
 import pytest
 
+from tests.plane_webhook import post_plane_webhook
+
 
 @pytest.fixture()
 async def seeded_run(client):
@@ -19,9 +21,9 @@ async def seeded_run(client):
             "repo_name": "repo",
         },
     )
-    resp = await client.post(
-        "/api/webhooks/plane",
-        json={
+    resp = await post_plane_webhook(
+        client,
+        {
             "data": {
                 "id": "TASK-WH",
                 "project": "proj-wh",

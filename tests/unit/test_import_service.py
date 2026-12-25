@@ -121,12 +121,26 @@ async def test_roundtrip_encrypted(db_session: AsyncSession):
     import_svc = ImportService(db_session)
     await import_svc.execute(envelope, conflict_resolution="skip", password="roundtrip")
 
-    # Verify workspace server restored with decrypted secret
+    # Verify workspace server restored
     ws = (
         await db_session.execute(select(WorkspaceServer).where(WorkspaceServer.name == "ws-01"))
     ).scalar_one()
     assert ws.hostname == "10.0.0.1"
-    assert ws.worker_user_password == "secret-pw"
+    assert ws.worker_user_password is None
+
+
+@pytest.mark.asyncio
+async def test_password_in_an_older_backup_is_not_stored_as_plain_text(db_session: AsyncSession):
+    await _seed_source(db_session)
+    envelope = await ExportService(db_session).export_config(secret_mode=SecretMode.plaintext)
+    server = envelope["agentickode_export"]["entities"]["workspace_servers"][0]
+    server.update(name="from-backup", worker_user_password="old-pw")
+
+    await ImportService(db_session).execute(envelope, conflict_resolution="skip")
+
+    query = select(WorkspaceServer).where(WorkspaceServer.name == "from-backup")
+    ws = (await db_session.execute(query)).scalar_one()
+    assert ws.worker_user_password is None
 
 
 @pytest.mark.asyncio

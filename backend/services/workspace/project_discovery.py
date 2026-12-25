@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
+from backend.services.command_values import quote_path
 from backend.services.workspace.command_executor import CommandExecutor
 
 SSH_REMOTE_RE = re.compile(r"(?:https?://[^/]+/|git@[^:]+:)(?P<owner>[^/]+)/(?P<name>[^/.\s]+)")
@@ -39,7 +40,7 @@ class ProjectDiscoveryService:
 
     async def scan_workspace(self, workspace_root: str) -> list[DiscoveredProject]:
         stdout, _, exit_code = await self._ssh.run_command(
-            f"find {workspace_root} -maxdepth 2 -name .git -type d 2>/dev/null",
+            f"find {quote_path(workspace_root)} -maxdepth 2 -name .git -type d 2>/dev/null",
             timeout=30,
         )
         if exit_code != 0 or not stdout.strip():
@@ -67,7 +68,7 @@ class ProjectDiscoveryService:
 
     async def _get_remote(self, repo_dir: str) -> str | None:
         stdout, _, exit_code = await self._ssh.run_command(
-            f"git -C {repo_dir} remote get-url origin 2>/dev/null",
+            f"git -C {quote_path(repo_dir)} remote get-url origin 2>/dev/null",
             timeout=10,
         )
         if exit_code == 0 and stdout.strip():

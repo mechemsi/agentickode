@@ -13,6 +13,7 @@ import logging
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import TaskRun
+from backend.services.command_values import validate_git_ref
 from backend.services.container import ServiceContainer
 from backend.services.git import RemoteGitOps
 from backend.worker.broadcaster import broadcaster, make_log_metadata
@@ -48,6 +49,7 @@ async def run(
     meta = task_run.task_source_meta or {}
     pr_branch = meta.get("pr_head_branch")
     if pr_branch:
+        validate_git_ref(pr_branch)
         await broadcaster.log(task_run.id, f"Checking out PR branch: {pr_branch}", phase="init")
         await remote_git.run_git(["checkout", pr_branch], cwd=cwd)
         await remote_git.run_git(["pull", "origin", pr_branch], cwd=cwd)
@@ -56,7 +58,8 @@ async def run(
     else:
         # Normal: create new feature branch from the default branch
         # Defensive checkout — ensure we branch from default_branch, not a leftover branch
-        default_branch = str(task_run.default_branch)
+        default_branch = validate_git_ref(str(task_run.default_branch))
+        validate_git_ref(str(task_run.branch_name))
         await broadcaster.log(
             task_run.id,
             f"Ensuring on {default_branch} before branching",

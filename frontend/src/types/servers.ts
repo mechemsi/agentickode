@@ -23,7 +23,6 @@ export interface WorkspaceServer {
   error_message: string | null;
   worker_user: string | null;
   worker_user_status: string | null;
-  worker_user_password: string | null;
   setup_log: Record<string, SetupStepEntry> | null;
   agent_count: number;
   project_count: number;

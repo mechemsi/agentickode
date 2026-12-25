@@ -26,6 +26,9 @@ services:
       - default
 
   backend:
+    environment:
+      # Traefik passes the visitor's address on; without this all share one login limit
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-frontend},traefik
     labels:
       <<: *traefik-common
       traefik.http.routers.autodev-backend.rule: "Host(`autodev-api.localhost`)"

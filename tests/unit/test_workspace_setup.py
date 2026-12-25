@@ -40,7 +40,7 @@ def _ws_patches():
             new=AsyncMock(return_value=mock_server),
         ),
         patch(
-            "backend.worker.phases.workspace_setup.executor_for_server",
+            "backend.services.workspace.worker_executor.executor_for_server",
             return_value=mock_ssh_instance,
         ),
         patch(
@@ -533,7 +533,7 @@ class TestWorkspaceSetup:
                 new=AsyncMock(return_value=local_server),
             ),
             patch(
-                "backend.worker.phases.workspace_setup.executor_for_server",
+                "backend.services.workspace.worker_executor.executor_for_server",
                 return_value=local_ssh,
             ),
             patch("backend.worker.phases.workspace_setup.RemoteGitOps") as mock_git_cls,
@@ -595,7 +595,7 @@ class TestWorkspaceSetup:
                 new=AsyncMock(return_value=bad_server),
             ),
             patch(
-                "backend.worker.phases.workspace_setup.executor_for_server",
+                "backend.services.workspace.worker_executor.executor_for_server",
                 return_value=bad_ssh,
             ),
             patch("backend.worker.phases.workspace_setup.RemoteGitOps"),

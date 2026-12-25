@@ -41,54 +41,35 @@ def wrap_non_root(cmd: str, workspace: str, instruction_file: str) -> str:
     return f"{_ENSURE_CODER_USER}{ownership}{git_safe}{run}"
 
 
-def wrap_for_user(cmd: str, workspace: str, instruction_file: str, username: str) -> str:
-    """Wrap command to run as a pre-configured worker user.
-
-    Unlike wrap_non_root, this does NOT create the user or copy binaries
-    inline — that's handled by WorkerUserService.setup() ahead of time.
-    """
-    ownership = (
-        f"chown -R {username}:{username} {shlex.quote(workspace)}; "
-        f"chown {username}:{username} {shlex.quote(instruction_file)}; "
-    )
-    git_safe = (
-        f"runuser -u {username} -- "
-        f"git config --global --add safe.directory {shlex.quote(workspace)}; "
-    )
-    user_path = (
-        f"/home/{username}/.local/bin"
-        f":/home/{username}/.claude/bin"
-        ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-    )
-    inner_cmd = f"export PATH={shlex.quote(user_path)} && {cmd}"
-    run = f"runuser -u {username} -- bash -c {shlex.quote(inner_cmd)}"
-    return f"{ownership}{git_safe}{run}"
-
-
 def wrap_generate_for_user(cmd: str, prompt_file: str, username: str) -> str:
     """Wrap a generate command to run as a non-root user.
 
-    Simpler than wrap_for_user — no workspace ownership needed, just
+    Simpler than wrap_non_root: no workspace ownership needed, just
     prompt file access and correct PATH/user for session continuity.
     """
-    ownership = f"chown {username}:{username} {shlex.quote(prompt_file)}; "
+    user = shlex.quote(username)
+    ownership = f"chown {user}:{user} {shlex.quote(prompt_file)}; "
     user_path = (
         f"/home/{username}/.local/bin"
         f":/home/{username}/.claude/bin"
         ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
     )
     inner_cmd = f"export PATH={shlex.quote(user_path)} && {cmd}"
-    run = f"runuser -u {username} -- bash -c {shlex.quote(inner_cmd)}"
+    run = f"runuser -u {user} -- bash -c {shlex.quote(inner_cmd)}"
     return f"{ownership}{run}"
 
 
 def apply_cli_flags(cmd: str, cli_flags: dict) -> str:
-    """Append extra CLI flags from AgentSettings to the command."""
+    """Append extra CLI flags to the command. A value is always one argument.
+
+    Call it before the command is wrapped for another user, or the flags go to the
+    wrapper. An empty value, which is what the settings page saves, is a bare flag.
+    """
     for flag, value in cli_flags.items():
-        if value is True:
-            cmd += f" {flag}"
+        if value is True or value == "":
+            cmd += f" {shlex.quote(flag)}"
         elif value:
-            cmd += f" {flag} {value}"
+            cmd += f" {shlex.quote(flag)} {shlex.quote(str(value))}"
     return cmd
 
 

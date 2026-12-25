@@ -94,8 +94,9 @@ class EpisodeRunner:
         wrapped_cmd = self._wrap_for_user(cmd)
 
         self._log(f"Starting episode {episode_num} (max_turns={max_turns})")
+        owner = shlex.quote(self._worker_user)
         await self._ssh.run_command(
-            f"chown -R {self._worker_user}:{self._worker_user} {ws}",
+            f"chown -R {owner}:{owner} {ws}",
             timeout=60,
         )
         await self._ssh.fire_and_forget(wrapped_cmd)
@@ -177,7 +178,7 @@ class EpisodeRunner:
     async def git_checkpoint(self, message: str) -> str | None:
         """Commit all workspace changes, return SHA or None if nothing to commit."""
         ws = shlex.quote(self._workspace)
-        user = self._worker_user
+        user = shlex.quote(self._worker_user)
 
         cmd = (
             f"cd {ws} && "
@@ -207,10 +208,9 @@ class EpisodeRunner:
 
     async def kill_agent(self) -> None:
         """Kill the running Claude process for this workspace."""
-        ws = shlex.quote(self._workspace)
-        # Kill any claude process whose cwd is the workspace
+        pattern = shlex.quote(f"claude.*{self._workspace}")
         await self._ssh.run_command(
-            f"pkill -f 'claude.*{ws}' 2>/dev/null || true",
+            f"pkill -f {pattern} 2>/dev/null || true",
             timeout=10,
         )
 
@@ -228,10 +228,10 @@ class EpisodeRunner:
         template = str(templates.get(template_key, templates.get("task", "")))
 
         return template.format(
-            workspace=self._workspace,
+            workspace=shlex.quote(self._workspace),
             max_turns=max_turns,
-            session_id=session_id,
-            prompt_file=prompt_file,
+            session_id=shlex.quote(session_id),
+            prompt_file=shlex.quote(prompt_file),
             episode_num=episode_num,
         )
 
@@ -246,7 +246,7 @@ class EpisodeRunner:
             ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
         )
         inner = f"export PATH={shlex.quote(user_path)} && {cmd}"
-        return f"runuser -u {user} -- bash -c {shlex.quote(inner)}"
+        return f"runuser -u {shlex.quote(user)} -- bash -c {shlex.quote(inner)}"
 
     async def _build_prompt(
         self,
@@ -282,9 +282,8 @@ class EpisodeRunner:
 
     async def _write_remote_file(self, path: str, content: str) -> None:
         """Write content to a file on the remote server."""
-        escaped = content.replace("'", "'\\''")
         await self._ssh.run_command(
-            f"cat > {shlex.quote(path)} << 'AUTODEV_EOF'\n{escaped}\nAUTODEV_EOF",
+            f"printf %s {shlex.quote(content)} > {shlex.quote(path)}",
             timeout=15,
         )
 

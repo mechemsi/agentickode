@@ -5,6 +5,95 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+## [0.7.0] - 2027-01-02
+
+### Added
+
+- **A login.** One admin password protects the UI, the API, the terminals and the MCP
+  server. API tokens for scripts, the command line tool and MCP clients are made in
+  Settings. New settings: `ADMIN_PASSWORD`, `AUTH_DISABLED`, `BIND_ADDRESS`, `CORS_ORIGINS`,
+  `TRUSTED_PROXIES`.
+- At startup the backend logs one warning that names the webhook endpoints without a
+  signature check (refused, or open with `AUTH_DISABLED=true`), and one line that names
+  those that are off, with the setting for each.
+
+### Changed
+
+- **Runs on the local server (`platform`) are root when it has no worker user.** v0.5.2 used the
+  user `coder` there. As root the agent can read everything the backend can, and Claude Code
+  refuses `--dangerously-skip-permissions`, so `implement` runs with it fail. **Upgrading:** set up a worker user, and again
+  whenever the backend container was made anew. Steps:
+  [README](README.md#runs-on-the-local-server-root-or-a-worker-user).
+- **The worker user now does all the work in project folders**: git with its hooks, scripts,
+  deleting, worktrees and the Docker sandbox no longer run as root when a server has a
+  worker user. **Upgrading:** the user has to exist and needs its own SSH key or a token,
+  and projects with a sandbox need a server without a worker user. Steps:
+  [docs/upgrading.md](docs/upgrading.md).
+- **Worker user passwords are stored encrypted**, and are no longer in any API answer or
+  backup file. Passwords stored by older versions are encrypted at the first start with
+  `ENCRYPTION_KEY` set; without it a warning at every start names the servers. A new
+  password is not stored at all without that key.
+- **Upgrading: you need a password after this update.** If `ADMIN_PASSWORD` is empty, one
+  is made at the first start and shown once in the backend log. One you choose needs at
+  least 12 characters, or the backend does not start. Changing it later removes all API
+  tokens and ends every login. Scripts and MCP clients need an API token. The ports 5173 and 8222 answer only on the same machine, and pages of
+  other sites can no longer call the API. Steps: [docs/upgrading.md](docs/upgrading.md).
+- **The PR comment webhook needs a secret.** `POST /api/webhooks/github-pr-comment`
+  answers 503 until `GITHUB_WEBHOOK_SECRET` is set, and then accepts only deliveries
+  signed with it. Comments start a run only when written by the repository owner, an
+  organization member or a collaborator; bots are ignored. **Upgrading:** set
+  `GITHUB_WEBHOOK_SECRET` and enter the same value as the secret of every GitHub
+  webhook, `github` and `github-pr` included.
+- **GitHub, Gitea, Linear, Discord, Slack and CI webhooks need a secret too.** Until
+  `GITHUB_WEBHOOK_SECRET`, `GITEA_WEBHOOK_SECRET`, `LINEAR_WEBHOOK_SECRET`,
+  `DISCORD_PUBLIC_KEY`, `SLACK_SIGNING_SECRET` or `CI_TRIGGER_SECRET` has a value, the
+  endpoints answer 401 to requests without an API token, and then to those with a wrong
+  signature. **Upgrading:** set the ones you use, and enter the same secret on every
+  webhook of that platform. The startup log names the endpoints that are closed.
+
+- **GitLab, Plane, Notion, Sentry, Datadog, Grafana and PagerDuty webhooks need a
+  secret.** Each endpoint answers 503 until its setting has a value, and then 401 to
+  requests without the right signature or token. **Upgrading:** set the ones you use
+  and recreate the backend container (`up -d`, a `restart` keeps the old settings). Endpoints you do not use need nothing.
+
+  | Endpoint | Setting | What to change on the platform |
+  |---|---|---|
+  | `gitlab` | `GITLAB_WEBHOOK_SECRET` | Enter it as signing token or secret token |
+  | `plane` | `PLANE_WEBHOOK_SECRET` | Nothing, copy the webhook's secret key |
+  | `notion` | `NOTION_WEBHOOK_SECRET` | Add the custom header `X-AgenticKode-Token` |
+  | `sentry` | `SENTRY_WEBHOOK_SECRET` | Nothing, copy the integration's Client Secret |
+  | `datadog` | `DATADOG_WEBHOOK_SECRET` | Add the custom header `X-AgenticKode-Token` |
+  | `grafana` | `GRAFANA_WEBHOOK_SECRET` | Enter it as HMAC secret |
+  | `pagerduty` | `PAGERDUTY_WEBHOOK_SECRET` | Nothing, copy the subscription's secret |
+
+- **Signed requests must be recent.** Discord, GitLab (signing token) and Grafana (when
+  it sends a timestamp) requests older than 5 minutes and Linear requests older than 1
+  minute answer 401. Keep the server clock in sync.
+
+### Fixed
+
+- A run whose agent ends with an error is failed again. Since the flow prompts it ended as
+  completed. It sends `run_failed`, so rules and notifications for failed runs now fire for it. What the
+  agent wrote is in `coding_results` of `GET /api/runs/ID`, except for a review.
+- A review whose agent ends with an error posts no comment and sets no `ai-reviewed` label.
+- Paths, names and messages with spaces, quotes or other special characters reach the
+  workspace server unchanged.
+- Passwords of worker users and the git tokens set up for them no longer appear in
+  the process list of a server, and terminals and agents no longer inherit the app's own
+  secrets.
+- Background commands on a server start detached and keep their arguments.
+- Forms refuse git URLs, workspace paths, OS user names, agent names and SSH key names
+  that could not work, with a message that says why. **Upgrading:** a saved value with
+  such characters stays until you edit it.
+- The CLI flags on an agent's settings page now reach the agent. Until now they did
+  nothing. **Upgrading:** check the flags you saved, they apply from the next run on.
+  No shell reads them: quotes stay part of the value, `~` and `$NAME` are not replaced,
+  and one entry is one flag with one value.
+- Sessions that a platform cron starts run as the `PLATFORM_USER`, like the terminals in
+  the UI, and rules find them there.
+
 ## [0.6.1] - 2026-06-16
 
 Never tagged or published on its own; ships as part of 0.7.0.

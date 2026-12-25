@@ -2,7 +2,7 @@
 # Licensed under AGPLv3. See LICENSE file.
 # Commercial licensing: info@mechemsi.com
 
-"""Shared helpers for the PR-review webhook + CI trigger endpoints."""
+"""Shared helpers for the webhook + CI trigger endpoints."""
 
 import json
 import logging
@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.models import ProjectConfig, TaskRun
 from backend.repositories.project_config_repo import ProjectConfigRepository
 from backend.services.run_factory import create_task_run
+from backend.services.webhook_providers import WebhookCheck
 from backend.services.webhook_security import verify_hmac_sha256
 
 logger = logging.getLogger("agentickode.webhooks")
@@ -26,11 +27,45 @@ GITEA_PR_ACTIONS = {"opened", "synchronized", "reopened", "label_updated"}
 _ACTIVE_RUN_STATUSES = ("pending", "running")
 
 
-async def read_verified_body(request: Request, secret: str, signature_header: str) -> dict:
-    """Read the raw body, verifying the HMAC signature when a secret is set."""
+async def read_verified_body(
+    request: Request, secret: str, signature_header: str, *, required_setting: str = ""
+) -> dict:
+    """Read the raw body, verifying the HMAC signature when a secret is set.
+
+    With *required_setting* (the env variable that holds the secret) the request
+    is refused when no secret is configured, instead of being accepted unsigned.
+    """
+    if required_setting:
+        _require_secret(request, secret, required_setting)
     raw = await request.body()
     if secret and not verify_hmac_sha256(secret, raw, request.headers.get(signature_header)):
         raise HTTPException(status_code=401, detail="invalid webhook signature")
+    return parse_json_body(raw)
+
+
+async def read_checked_body(
+    request: Request, secret: str, setting: str, check: WebhookCheck
+) -> dict:
+    """Read the raw body once *check* accepts the request.
+
+    Refuses every request while *setting* (the env variable that holds the
+    secret) is empty.
+    """
+    _require_secret(request, secret, setting)
+    raw = await request.body()
+    if not check(secret, raw, request.headers):
+        raise HTTPException(status_code=401, detail="invalid webhook signature")
+    return parse_json_body(raw)
+
+
+def _require_secret(request: Request, secret: str, setting: str) -> None:
+    if not secret:
+        logger.error("Refused %s: set %s to enable it", request.url.path, setting)
+        raise HTTPException(status_code=503, detail="webhook secret is not configured")
+
+
+def parse_json_body(raw: bytes) -> dict:
+    """Parse an already verified raw body; malformed JSON is a 400."""
     try:
         return json.loads(raw or b"{}")
     except json.JSONDecodeError as exc:

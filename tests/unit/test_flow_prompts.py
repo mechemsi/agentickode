@@ -11,6 +11,7 @@ import pytest
 
 from backend.models import FlowPrompt
 from backend.repositories.flow_prompt_repo import FlowPromptRepository
+from backend.services.adapters.cli_adapter import CLIAdapter
 from backend.worker.flow.data_sources import (
     FLOW_TYPE_SOURCES,
     fetch_flow_data,
@@ -150,3 +151,90 @@ class TestRunLevelAgent:
         assert run.status == "completed", run.error_message
         # Once for the install check, once for the agent call itself.
         assert [call.args[0] for call in resolve_agent.await_args_list] == [expected, expected]
+
+
+@pytest.mark.parametrize("cleanup_error", [None, RuntimeError("server is gone")])
+@pytest.mark.parametrize("exit_code", [0, 1, 127])
+async def test_a_run_fails_when_its_agent_fails(
+    db_session, mock_services, make_task_run, seed_proj1, exit_code, cleanup_error
+):
+    flow = FlowPrompt(name="impl", flow_type="implement", prompt="do it", agent_mode="task")
+    db_session.add(flow)
+    await db_session.flush()
+    worktree = "/w/shop/.worktrees/run-1-2"
+    run = make_task_run(
+        flow_prompt_id=flow.id,
+        workspace_path=worktree,
+        workspace_result={"base_clone_path": "/w/shop"},
+    )
+    db_session.add(run)
+    await db_session.commit()
+    answer = {"exit_code": exit_code, "output": "out <b>", "stderr": "bad token ghp_made_up"}
+    adapter = AsyncMock(provider_name="agent/claude")
+    adapter.run_task.return_value = answer
+    mock_services.agent_resolver.resolve_agent.return_value = SimpleNamespace(
+        adapter=adapter, agent_settings=None
+    )
+    cleaned = []
+
+    async def clean_up(task_run, session):
+        cleaned.append(task_run.workspace_path)
+        if cleanup_error:
+            raise cleanup_error
+
+    with (
+        patch("backend.worker.flow.executor.broadcaster", AsyncMock()) as broadcaster,
+        patch("backend.worker.flow.executor._run_phase", AsyncMock()) as run_phase,
+        patch("backend.worker.flow.executor.clean_up", clean_up),
+    ):
+        await execute_flow_prompt(run, db_session, mock_services)
+
+    assert run.coding_results["response"] == answer
+    phases = [call.args[0] for call in run_phase.await_args_list]
+    if exit_code == 0:
+        assert run.status == "completed"
+        assert "finalization" in phases
+        assert not cleaned  # finalization does it
+        return
+    assert run.status == "failed"
+    # Finalization can push and post comments
+    assert "finalization" not in phases
+    assert cleaned == [worktree]
+    assert run.workspace_path == "/w/shop"  # a retry starts there
+    # The error goes out with notifications: nothing the agent wrote is in it
+    assert run.error_message == f"agent/claude failed with exit code {exit_code}"
+    assert "ghp_made_up" not in str(broadcaster.mock_calls)
+
+
+async def test_a_failed_review_posts_nothing(db_session, mock_services, make_task_run, seed_proj1):
+    flow = FlowPrompt(
+        name="review", flow_type="pr_review", prompt="review it", agent_mode="generate"
+    )
+    db_session.add(flow)
+    await db_session.flush()
+    run = make_task_run(flow_prompt_id=flow.id)
+    db_session.add(run)
+    await db_session.commit()
+    ssh = AsyncMock(username="dev")
+    ssh.run_command.side_effect = [
+        ("/tmp/xyz\n", "", 0),  # write prompt file
+        ("Invalid API key", "", 1),  # agent run
+        ("", "", 0),  # cleanup
+    ]
+    mock_services.agent_resolver.resolve_agent.return_value = SimpleNamespace(
+        adapter=CLIAdapter(ssh, "claude"), agent_settings=None
+    )
+
+    with (
+        patch("backend.worker.flow.executor.broadcaster", AsyncMock()) as broadcaster,
+        patch("backend.worker.flow.executor.ensure_agent_ready", AsyncMock()),
+        patch("backend.worker.flow.executor.fetch_flow_data", AsyncMock(return_value={})),
+        patch("backend.worker.flow.executor._run_phase", AsyncMock()) as run_phase,
+    ):
+        await execute_flow_prompt(run, db_session, mock_services)
+
+    assert run.status == "failed"
+    assert run.error_message == "agent/claude failed with exit code 1"
+    assert not run.review_result
+    run_phase.assert_not_awaited()  # finalization is what posts and sets the label
+    assert "run_failed" in str(broadcaster.event.await_args_list[-1])

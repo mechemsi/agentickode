@@ -17,6 +17,7 @@ from backend.schemas import (
     WorkerUserStatus,
 )
 from backend.services.workspace.command_executor import executor_for_server
+from backend.services.workspace.worker_password import NOT_STORED, password_columns
 from backend.services.workspace.worker_user_service import WorkerUserService
 
 router = APIRouter(tags=["worker-user"])
@@ -154,6 +155,8 @@ async def set_worker_user_password(
     if not server.worker_user:
         raise HTTPException(400, "No worker user configured")
 
+    # Before the server is changed: an ENCRYPTION_KEY that does not work fails here
+    columns = password_columns(body.password)
     ssh = executor_for_server(server)
     svc = WorkerUserService(ssh)
     info = await svc.set_password(server.worker_user, body.password)
@@ -161,8 +164,9 @@ async def set_worker_user_password(
     if info.error:
         return WorkerUserPasswordResult(success=False, error=info.error)
 
-    await repo.update(server, {"worker_user_password": body.password})
-    return WorkerUserPasswordResult(success=True)
+    await repo.update(server, columns)
+    is_stored = columns["worker_user_password_enc"] is not None
+    return WorkerUserPasswordResult(success=True, warning=None if is_stored else NOT_STORED)
 
 
 @router.delete("/workspace-servers/{server_id}/worker-user", status_code=204)
@@ -181,5 +185,6 @@ async def delete_worker_user(
             "worker_user_status": None,
             "worker_user_error": None,
             "worker_user_password": None,
+            "worker_user_password_enc": None,
         },
     )

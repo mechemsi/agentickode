@@ -8,6 +8,7 @@ Sends messages to remote agents via tmux and captures their responses.
 """
 
 import logging
+import shlex
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -55,13 +56,11 @@ class AgentRelay:
         try:
             ssh = executor_for_server(server)
 
-            # Escape message for tmux
-            escaped = message.replace("'", "'\\''")
-            tmux_name = cli_session.tmux_session
+            tmux_name = shlex.quote(cli_session.tmux_session)
 
             # Send message to tmux pane
             await ssh.run_command(
-                f"tmux send-keys -t {tmux_name} '{escaped}' Enter",
+                f"tmux send-keys -t {tmux_name} -- {shlex.quote(message)} Enter",
                 timeout=10,
             )
 

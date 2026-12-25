@@ -9,6 +9,8 @@ import logging
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api._pr_webhook_helpers import read_verified_body
+from backend.config import settings
 from backend.database import get_db
 from backend.repositories.project_config_repo import ProjectConfigRepository
 from backend.services.run_factory import create_task_run
@@ -17,6 +19,13 @@ logger = logging.getLogger("agentickode.webhooks.pr_comment")
 router = APIRouter(tags=["webhooks"])
 
 _MENTION_TRIGGERS = {"@agentickode", "@ai-agent", "@autofix"}
+
+# GitHub's author_association values for people who belong to the repository.
+_ALLOWED_ASSOCIATIONS = {"OWNER", "MEMBER", "COLLABORATOR"}
+
+# How the comments posted by this platform start. They go out under the token
+# owner's account, so the author alone does not identify them.
+_OWN_COMMENT_PREFIXES = ("## AI Code Review", "**AgenticKode Run #")
 
 
 def _get_repo(db: AsyncSession = Depends(get_db)) -> ProjectConfigRepository:
@@ -29,8 +38,16 @@ async def github_pr_comment_webhook(
     db: AsyncSession = Depends(get_db),
     repo: ProjectConfigRepository = Depends(_get_repo),
 ):
-    """Receive GitHub issue_comment events on PRs with @agentickode mention."""
-    body = await request.json()
+    """Receive GitHub issue_comment events on PRs with @agentickode mention.
+
+    Needs ``GITHUB_WEBHOOK_SECRET``: without it every request is refused.
+    """
+    body = await read_verified_body(
+        request,
+        settings.github_webhook_secret,
+        "X-Hub-Signature-256",
+        required_setting="GITHUB_WEBHOOK_SECRET",
+    )
     action = body.get("action", "")
     if action != "created":
         return {"status": "ignored", "reason": f"action_{action}"}
@@ -47,6 +64,16 @@ async def github_pr_comment_webhook(
     issue = body.get("issue", {})
     if "pull_request" not in issue:
         return {"status": "ignored", "reason": "not_pr"}
+
+    author = comment.get("user") or {}
+    if author.get("type") == "Bot":
+        return {"status": "ignored", "reason": "bot_comment"}
+    if comment_body.lstrip().startswith(_OWN_COMMENT_PREFIXES):
+        return {"status": "ignored", "reason": "own_comment"}
+    association = comment.get("author_association")
+    if association not in _ALLOWED_ASSOCIATIONS:
+        logger.info("Ignored PR comment by %s (%s)", author.get("login"), association)
+        return {"status": "ignored", "reason": "commenter_not_allowed"}
 
     repo_data = body.get("repository", {})
     repo_full_name = repo_data.get("full_name", "")

@@ -15,6 +15,7 @@ docker compose -f docker-compose.dev.yml exec backend ruff check backend/ tests/
 docker compose -f docker-compose.dev.yml exec backend ruff format --check backend/ tests/
 docker compose -f docker-compose.dev.yml exec backend pyright backend/
 docker compose -f docker-compose.dev.yml exec backend pytest tests/ -v
+make test-root   # on the host: what a worker user could do to root, skipped by the line above
 docker compose -f docker-compose.dev.yml exec frontend npm run lint
 docker compose -f docker-compose.dev.yml exec frontend npm test
 ```

@@ -118,7 +118,7 @@ class TestWorktreeCleanupScheduler:
 
         with (
             patch(
-                "backend.worker.worktree_cleanup_scheduler.executor_for_server",
+                "backend.services.workspace.worker_executor.executor_for_server",
                 return_value=MagicMock(),
             ),
             patch(
@@ -160,7 +160,7 @@ class TestWorktreeCleanupScheduler:
 
         with (
             patch(
-                "backend.worker.worktree_cleanup_scheduler.executor_for_server",
+                "backend.services.workspace.worker_executor.executor_for_server",
                 return_value=MagicMock(),
             ),
             patch(
@@ -195,7 +195,7 @@ class TestWorktreeCleanupScheduler:
 
         with (
             patch(
-                "backend.worker.worktree_cleanup_scheduler.executor_for_server",
+                "backend.services.workspace.worker_executor.executor_for_server",
                 return_value=MagicMock(),
             ),
             patch(
@@ -234,7 +234,7 @@ class TestWorktreeCleanupScheduler:
 
         with (
             patch(
-                "backend.worker.worktree_cleanup_scheduler.executor_for_server",
+                "backend.services.workspace.worker_executor.executor_for_server",
                 return_value=MagicMock(),
             ),
             patch(
@@ -249,7 +249,7 @@ class TestWorktreeCleanupScheduler:
 
     async def test_no_servers_no_op(self, db_session, session_factory):
         """Empty WorkspaceServer table is fine — tick returns silently."""
-        with patch("backend.worker.worktree_cleanup_scheduler.executor_for_server") as ex:
+        with patch("backend.services.workspace.worker_executor.executor_for_server") as ex:
             scheduler = WorktreeCleanupScheduler(session_factory)
             await scheduler._tick()
         ex.assert_not_called()

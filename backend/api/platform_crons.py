@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database import get_db
 from backend.models.platform_crons import PlatformCron
 from backend.repositories.platform_cron_repo import PlatformCronRepository
+from backend.schemas.command_fields import ToolName
 from backend.services.cron_parser import next_occurrence
 
 logger = logging.getLogger("agentickode.api.platform_crons")
@@ -26,7 +27,7 @@ class PlatformCronCreate(BaseModel):
     schedule: str  # 5-field cron
     prompt: str
     session_id: str | None = None
-    agent_name: str = "claude"
+    agent_name: ToolName = "claude"
     enabled: bool = True
 
 
@@ -36,7 +37,7 @@ class PlatformCronUpdate(BaseModel):
     schedule: str | None = None
     prompt: str | None = None
     session_id: str | None = None
-    agent_name: str | None = None
+    agent_name: ToolName | None = None
     enabled: bool | None = None
 
 

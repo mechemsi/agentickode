@@ -6,15 +6,20 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api._pr_webhook_helpers import read_verified_body
+from backend.config import settings
 from backend.database import get_db
 from backend.repositories.project_config_repo import ProjectConfigRepository
 from backend.services.run_factory import create_task_run
+from backend.services.webhook_security import is_fresh
 
 logger = logging.getLogger("agentickode.webhooks.linear")
 router = APIRouter(tags=["webhooks"])
+
+_MAX_AGE_SECONDS = 60
 
 
 def _get_repo(db: AsyncSession = Depends(get_db)) -> ProjectConfigRepository:
@@ -28,7 +33,13 @@ async def linear_webhook(
     repo: ProjectConfigRepository = Depends(_get_repo),
 ):
     """Receive Linear issue events (create, update with ai-task label)."""
-    body = await request.json()
+    body = await read_verified_body(request, settings.linear_webhook_secret, "Linear-Signature")
+    # Signed as part of the body: the time of sending, in milliseconds.
+    sent_at = body.get("webhookTimestamp")
+    if settings.linear_webhook_secret and not (
+        isinstance(sent_at, int) and is_fresh(sent_at / 1000, _MAX_AGE_SECONDS)
+    ):
+        raise HTTPException(status_code=401, detail="stale webhook timestamp")
     action = body.get("action", "")
     data = body.get("data", {})
 

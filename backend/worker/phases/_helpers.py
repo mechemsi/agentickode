@@ -26,7 +26,8 @@ from backend.services.encryption import decrypt_value
 from backend.services.git import GitAccessService
 from backend.services.git import ops as git_ops
 from backend.services.workspace.agent_install_service import AgentInstallService
-from backend.services.workspace.command_executor import CommandExecutor, executor_for_server
+from backend.services.workspace.command_executor import CommandExecutor
+from backend.services.workspace.worker_executor import worker_executor
 from backend.services.workspace.worker_user_service import WorkerUserService
 from backend.services.workspace.workspace_selector import select_workspace_for_run
 
@@ -89,10 +90,11 @@ async def get_workspace_server(task_run: TaskRun, session: AsyncSession) -> Work
 async def get_ssh_for_run(task_run: TaskRun, session: AsyncSession) -> CommandExecutor:
     """Create a CommandExecutor for the task run's workspace server.
 
-    Returns an SSHService for remote servers, LocalCommandService for the platform.
+    It works as the worker user, when one is set and we would be root without.
     """
     server = await get_workspace_server(task_run, session)
-    return executor_for_server(server)
+    project = await get_project_config(task_run, session)
+    return worker_executor(server, project.worker_user_override if project else None)  # type: ignore[arg-type]
 
 
 async def get_project_token(task_run: TaskRun, session: AsyncSession) -> str | None:

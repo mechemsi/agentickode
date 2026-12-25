@@ -21,7 +21,7 @@ Create a coding task run on the AgenticKode platform and monitor it to completio
 If no project specified, list available projects and ask user to pick:
 
 ```bash
-curl -s http://localhost:8000/api/projects | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/projects | python3 -c "
 import json, sys
 projects = json.load(sys.stdin)
 for p in projects:
@@ -34,7 +34,7 @@ Ask user to pick a project by slug name.
 ### Step 2: Create the Run
 
 ```bash
-curl -s -X POST http://localhost:8000/api/runs \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/runs \
   -H "Content-Type: application/json" \
   -d '{
     "project_id": "<PROJECT_ID>",
@@ -50,7 +50,7 @@ Replace `<PROJECT_ID>` with the project's `project_id`, and fill in the title/de
 Poll every 15 seconds until the run reaches a terminal state (`completed`, `failed`, `cancelled`) or `awaiting_approval`:
 
 ```bash
-curl -s http://localhost:8000/api/runs/<RUN_ID> | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/runs/<RUN_ID> | python3 -c "
 import json, sys
 r = json.load(sys.stdin)
 phase = r.get('current_phase', 'unknown')
@@ -72,14 +72,14 @@ If the run reaches `awaiting_approval`:
 
 **Approve:**
 ```bash
-curl -s -X POST http://localhost:8000/api/runs/<RUN_ID>/approve \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/runs/<RUN_ID>/approve \
   -H "Content-Type: application/json" \
   -d '{"merge": true}'
 ```
 
 **Reject:**
 ```bash
-curl -s -X POST http://localhost:8000/api/runs/<RUN_ID>/reject \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/runs/<RUN_ID>/reject \
   -H "Content-Type: application/json" \
   -d '{"reason": "<REASON>"}'
 ```
@@ -89,7 +89,7 @@ curl -s -X POST http://localhost:8000/api/runs/<RUN_ID>/reject \
 Once completed, fetch the final run details including logs:
 
 ```bash
-curl -s http://localhost:8000/api/runs/<RUN_ID>/logs | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/runs/<RUN_ID>/logs | python3 -c "
 import json, sys
 logs = json.load(sys.stdin)
 for entry in logs[-20:]:

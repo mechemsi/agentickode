@@ -7,8 +7,11 @@
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
+
+from backend.services.workspace.worker_user_service import copy_keys_command
 
 if TYPE_CHECKING:
     from backend.services.workspace.command_executor import CommandExecutor
@@ -82,8 +85,8 @@ class GitAccessService:
             return existing
 
         force_flag = "-y" if force else ""
-        comment = f"agentickode@{server_name}"
-        cmd = f'ssh-keygen -t ed25519 -C "{comment}" -f ~/.ssh/id_ed25519 -N "" {force_flag} -q'
+        comment = shlex.quote(f"agentickode@{server_name}")
+        cmd = f'ssh-keygen -t ed25519 -C {comment} -f ~/.ssh/id_ed25519 -N "" {force_flag} -q'
         _, _stderr, rc = await self._ssh.run_command(cmd, timeout=15)
         if rc != 0:
             return KeyInfo(has_key=False)
@@ -103,21 +106,7 @@ class GitAccessService:
 
     async def _copy_key_to_user(self, username: str) -> None:
         """Copy root's SSH key pair and known_hosts to another user."""
-        import shlex
-
-        home = f"/home/{username}"
-        safe_user = shlex.quote(username)
-        cmd = (
-            f"mkdir -p {home}/.ssh && chmod 700 {home}/.ssh && "
-            f"cp -fL ~/.ssh/id_ed25519 {home}/.ssh/id_ed25519 2>/dev/null || true && "
-            f"cp -fL ~/.ssh/id_ed25519.pub {home}/.ssh/id_ed25519.pub 2>/dev/null || true && "
-            f"cp -fL ~/.ssh/id_rsa {home}/.ssh/id_rsa 2>/dev/null || true && "
-            f"cp -fL ~/.ssh/id_rsa.pub {home}/.ssh/id_rsa.pub 2>/dev/null || true && "
-            f"test -f ~/.ssh/known_hosts && cp -fL ~/.ssh/known_hosts {home}/.ssh/known_hosts 2>/dev/null || true ; "
-            f"chmod 600 {home}/.ssh/id_* 2>/dev/null || true && "
-            f"chown -R {safe_user}:{safe_user} {home}/.ssh"
-        )
-        await self._ssh.run_command(cmd, timeout=15)
+        await self._ssh.run_command(copy_keys_command(username), timeout=15)
 
     async def test_provider(
         self, host: str, name: str, as_user: str | None = None
@@ -126,7 +115,7 @@ class GitAccessService:
         cmd = (
             f"ssh -o StrictHostKeyChecking=accept-new "
             f"-o ConnectTimeout=5 -o BatchMode=yes "
-            f"-T git@{host} 2>&1"
+            f"-T {shlex.quote(f'git@{host}')} 2>&1"
         )
         stdout, _, _ = await self._run(cmd, as_user, timeout=15)
         return _parse_ssh_output(host, name, stdout)

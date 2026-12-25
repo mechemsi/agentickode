@@ -10,6 +10,8 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from backend.services.command_values import quote_path
+
 if TYPE_CHECKING:
     from backend.services.workspace.command_executor import CommandExecutor
 
@@ -116,9 +118,11 @@ async def detect_project_checks(
     """Auto-detect readiness checks from marker files in the workspace."""
     # Build a single command that tests all marker files at once
     markers = list(_MARKER_CHECKS.keys())
-    test_cmds = " && ".join(f'test -f "{workspace_path}/{m}" && echo "FOUND:{m}"' for m in markers)
+    test_cmds = " && ".join(
+        f"test -f {quote_path(f'{workspace_path}/{m}')} && echo FOUND:{m}" for m in markers
+    )
     # Use `|| true` so the command always succeeds even if files don't exist
-    full_cmd = f"cd {workspace_path} && {{ {test_cmds}; true; }}"
+    full_cmd = f"cd {quote_path(workspace_path)} && {{ {test_cmds}; true; }}"
 
     if worker_user:
         stdout, _, _ = await ssh.run_command_as(worker_user, full_cmd, timeout=15)
@@ -157,7 +161,7 @@ async def _detect_npm_scripts(
     ssh: CommandExecutor, workspace_path: str, worker_user: str | None
 ) -> list[CheckDef]:
     """Detect available npm scripts (build, test, lint) from package.json."""
-    cmd = f"cd {workspace_path} && node -e \"const p=require('./package.json'); console.log(Object.keys(p.scripts||{{}}).join(','))\""
+    cmd = f"cd {quote_path(workspace_path)} && node -e \"const p=require('./package.json'); console.log(Object.keys(p.scripts||{{}}).join(','))\""
     try:
         if worker_user:
             stdout, _, rc = await ssh.run_command_as(worker_user, cmd, timeout=10)

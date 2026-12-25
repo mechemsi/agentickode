@@ -18,12 +18,14 @@ from backend.models import DiscoveredAgent
 from backend.models.agents import AgentSettings
 from backend.repositories.app_setting_repo import AppSettingRepository
 from backend.repositories.workspace_server_repo import WorkspaceServerRepository
+from backend.services.command_values import quote_path
 from backend.services.git import GitAccessService
 from backend.services.workspace.agent_discovery import AgentDiscoveryService
 from backend.services.workspace.agent_install_service import AgentInstallService
 from backend.services.workspace.command_executor import CommandExecutor, executor_for_server
 from backend.services.workspace.project_discovery import ProjectDiscoveryService
 from backend.services.workspace.ssh_service import SSHService
+from backend.services.workspace.worker_executor import as_worker
 from backend.services.workspace.worker_user_service import WorkerUserService
 
 logger = logging.getLogger("agentickode.server_setup")
@@ -97,12 +99,14 @@ async def _step_create_workspace_dir(
         if server.workspace_root and server.workspace_root != "/workspaces"
         else default_ws
     )
-    _, _, rc_check = await ssh.run_command(f"test -d {ws_dir}", timeout=10)
+    quoted_dir = quote_path(ws_dir)
+    owner = shlex.quote(username)
+    _, _, rc_check = await ssh.run_command(f"test -d {quoted_dir}", timeout=10)
     if rc_check == 0:
         logger.info("Workspace dir %s already exists on %s, skipping", ws_dir, server.hostname)
     else:
         _, stderr, rc = await ssh.run_command(
-            f"mkdir -p {ws_dir} && chown {username}:{username} {ws_dir}",
+            f"mkdir -p {quoted_dir} && chown {owner}:{owner} {quoted_dir}",
             timeout=15,
         )
         if rc != 0:
@@ -188,7 +192,7 @@ async def _step_discover(
     ]
     await repo.replace_agents_for_context(server.id, "worker", worker_agents)
 
-    proj_discovery = ProjectDiscoveryService(ssh)
+    proj_discovery = ProjectDiscoveryService(as_worker(ssh, username))
     workspace_root = server.workspace_root or f"/home/{username}/workspaces"
     roots = [workspace_root]
     for folder in server.workspace_folders or []:
@@ -326,10 +330,11 @@ async def _install_user_deps(ssh: CommandExecutor, username: str) -> list[str]:
     """Install bun, playwright chrome as worker user. Returns list of failures."""
     failed: list[str] = []
     safe_user = shlex.quote(username)
-    home = f"/home/{username}"
+    home_dir = f"/home/{username}"
+    home = shlex.quote(home_dir)
 
     def _as_user(cmd: str) -> str:
-        user_path = f"{home}/.local/bin:{home}/.bun/bin:/usr/local/bin:/usr/bin:/bin"
+        user_path = f"{home_dir}/.local/bin:{home_dir}/.bun/bin:/usr/local/bin:/usr/bin:/bin"
         inner = (
             f"export HOME={home} && "
             f"export PATH={shlex.quote(user_path)} && "

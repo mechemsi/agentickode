@@ -17,6 +17,7 @@ from backend.schemas.monitoring import (
     MonitoringRuleOut,
     MonitoringRuleUpdate,
 )
+from backend.services.auth.local_runs import refuse_local_runs_to_terminals
 
 logger = logging.getLogger("agentickode.api.monitoring_rules")
 router = APIRouter(tags=["monitoring-rules"])
@@ -41,6 +42,7 @@ async def create_monitoring_rule(
     db: AsyncSession = Depends(get_db),
     repo: MonitoringRuleRepository = Depends(_get_repo),
 ):
+    await refuse_local_runs_to_terminals(db, project_id)
     rule = MonitoringRule(
         project_id=project_id,
         source=body.source,

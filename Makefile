@@ -49,10 +49,18 @@ logs-frontend:
 	$(DC) logs -f frontend
 
 # ── Backend ──────────────────────────────────────────────────
-.PHONY: test test-cov test-file lint lint-fix fmt typecheck check shell-backend
+.PHONY: test test-root test-cov test-file lint lint-fix fmt typecheck check shell-backend
 
 test:
 	$(DC) exec backend pytest tests/ -v
+
+# What a worker user can do to root: makes users and mounts, so it needs its own container
+test-root:
+	docker run --rm --cap-add SYS_ADMIN --security-opt apparmor=unconfined -e ROOT_TESTS=1 \
+		-e PYTHONDONTWRITEBYTECODE=1 -v "$(CURDIR):/app:ro" -w /app python:3.12-bookworm sh -c "\
+		apt-get update -qq && apt-get install -y -qq openssh-server > /dev/null && \
+		pip install -q --root-user-action=ignore -r requirements.txt -r requirements-dev.txt && \
+		pytest -p no:cacheprovider tests/root"
 
 test-cov:
 	$(DC) exec backend pytest tests/ --cov=backend --cov-report=term-missing

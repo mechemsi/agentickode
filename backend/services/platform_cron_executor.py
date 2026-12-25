@@ -7,6 +7,7 @@
 import asyncio
 import logging
 import os
+import shlex
 from datetime import UTC, datetime
 
 from sqlalchemy import select
@@ -14,14 +15,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.local_sessions import LocalTerminalSession
 from backend.models.platform_crons import PlatformCron
+from backend.services.local_tmux import start_tmux, tmux_command, tmux_exists, user_to_resume_as
+from backend.services.workspace.platform_user import get_platform_run_as_user
 
 logger = logging.getLogger("agentickode.platform_cron_executor")
 
-_ENV = {
-    **os.environ,
-    "TERM": "xterm-256color",
-    "PATH": f"/root/.local/bin:/root/.local/share/claude/bin:{os.environ.get('PATH', '')}",
-}
+
+def _env() -> dict[str, str]:
+    """Not a constant: at import the app's secrets are still in the environment."""
+    return {
+        **os.environ,
+        "TERM": "xterm-256color",
+        "PATH": f"/root/.local/bin:/root/.local/share/claude/bin:{os.environ.get('PATH', '')}",
+    }
 
 
 class PlatformCronExecutor:
@@ -32,23 +38,21 @@ class PlatformCronExecutor:
 
     async def execute_cron(self, cron: PlatformCron) -> str:
         """Execute a single cron. Returns result status."""
-        tmux_name = await self._resolve_session(cron)
-        if not tmux_name:
+        session = await self._resolve_session(cron)
+        if not session:
             return await self._record(cron, "session_not_found")
 
-        # Check tmux exists
-        if not await self._tmux_exists(tmux_name):
-            # Try to auto-resume the session
-            resumed = await self._auto_resume(cron)
-            if not resumed:
+        if not await tmux_exists(str(session.tmux_name), session.run_as_user):
+            session = await self._auto_resume(cron)
+            if not session:
                 return await self._record(cron, "session_dead")
-            tmux_name = resumed
 
         # Send prompt to session
-        escaped = cron.prompt.replace("'", "'\\''")
+        tmux_name = str(session.tmux_name)
+        send = f"tmux send-keys -t {shlex.quote(tmux_name)} -- {shlex.quote(cron.prompt)} Enter"
         proc = await asyncio.create_subprocess_shell(
-            f"tmux send-keys -t {tmux_name} '{escaped}' Enter",
-            env=_ENV,
+            tmux_command(send, session.run_as_user),
+            env=_env(),
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -62,8 +66,8 @@ class PlatformCronExecutor:
         logger.info("Cron %d: sent prompt to %s", cron.id, tmux_name)
         return await self._record(cron, "success")
 
-    async def _resolve_session(self, cron: PlatformCron) -> str | None:
-        """Get tmux_name from session_id, or find any active session for agent."""
+    async def _resolve_session(self, cron: PlatformCron) -> LocalTerminalSession | None:
+        """Get the session of session_id, or find any active session for agent."""
         if cron.session_id:
             result = await self._db.execute(
                 select(LocalTerminalSession).where(
@@ -72,7 +76,7 @@ class PlatformCronExecutor:
             )
             session = result.scalar_one_or_none()
             if session:
-                return str(session.tmux_name)
+                return session
 
         # Fallback: find any active session for this agent
         result = await self._db.execute(
@@ -84,10 +88,9 @@ class PlatformCronExecutor:
             .order_by(LocalTerminalSession.last_activity_at.desc())
             .limit(1)
         )
-        session = result.scalar_one_or_none()
-        return str(session.tmux_name) if session else None
+        return result.scalar_one_or_none()
 
-    async def _auto_resume(self, cron: PlatformCron) -> str | None:
+    async def _auto_resume(self, cron: PlatformCron) -> LocalTerminalSession | None:
         """Auto-resume a closed session or create a new one."""
         # Try to resume the linked session
         if cron.session_id:
@@ -103,36 +106,39 @@ class PlatformCronExecutor:
         # Create a brand new session
         return await self._create_session(cron)
 
-    async def _resume_session(self, session: LocalTerminalSession) -> str | None:
-        """Re-create tmux for a closed session."""
-        proc = await asyncio.create_subprocess_shell(
-            f"tmux new-session -d -s {session.tmux_name} -x 120 -y 40",
-            env=_ENV,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await proc.wait()
-        if proc.returncode != 0:
-            return None
+    async def _start(
+        self, session_id: str, tmux_name: str, run_as_user: str | None, agent_cmd: str
+    ) -> bool:
+        """Start tmux and the agent in it, the way a terminal of the UI is started."""
+        try:
+            await start_tmux(self._db, session_id, tmux_name, run_as_user, _env())
+        except RuntimeError:
+            logger.exception("Could not start %s for a cron", tmux_name)
+            return False
+        launch = f"tmux send-keys -t {shlex.quote(tmux_name)} {shlex.quote(agent_cmd)} Enter"
+        await asyncio.create_subprocess_shell(tmux_command(launch, run_as_user), env=_env())
+        await asyncio.sleep(3)  # until the agent takes input
+        return True
 
+    async def _resume_session(self, session: LocalTerminalSession) -> LocalTerminalSession | None:
+        """Re-create tmux for a closed session."""
         if session.agent_session_id and session.agent_name == "claude":
             agent_cmd = f"claude --permission-mode auto --resume {session.agent_session_id}"
         else:
             agent_cmd = session.last_command or str(session.agent_name)
-        await asyncio.create_subprocess_shell(
-            f"tmux send-keys -t {session.tmux_name} '{agent_cmd}' Enter",
-            env=_ENV,
-        )
-        # Wait for agent to start
-        await asyncio.sleep(3)
+        session.run_as_user = await user_to_resume_as(self._db, session)
+        if not await self._start(
+            str(session.session_id), str(session.tmux_name), session.run_as_user, str(agent_cmd)
+        ):
+            return None
 
         session.status = "active"
         session.closed_at = None
         session.last_activity_at = datetime.now(UTC)
         logger.info("Auto-resumed session %s for cron", session.tmux_name)
-        return str(session.tmux_name)
+        return session
 
-    async def _create_session(self, cron: PlatformCron) -> str | None:
+    async def _create_session(self, cron: PlatformCron) -> LocalTerminalSession | None:
         """Create a new session for a cron that has no linked session."""
         import uuid
 
@@ -143,21 +149,9 @@ class PlatformCronExecutor:
             "claude --permission-mode auto" if cron.agent_name == "claude" else cron.agent_name
         )
 
-        proc = await asyncio.create_subprocess_shell(
-            f"tmux new-session -d -s {tmux_name} -x 120 -y 40",
-            env=_ENV,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await proc.wait()
-        if proc.returncode != 0:
+        run_as_user = await get_platform_run_as_user(self._db)
+        if not await self._start(session_id, tmux_name, run_as_user, agent_cmd):
             return None
-
-        await asyncio.create_subprocess_shell(
-            f"tmux send-keys -t {tmux_name} '{agent_cmd}' Enter",
-            env=_ENV,
-        )
-        await asyncio.sleep(3)
 
         session = LocalTerminalSession(
             session_id=session_id,
@@ -165,6 +159,7 @@ class PlatformCronExecutor:
             tmux_name=tmux_name,
             display_name=f"[cron] {cron.name}",
             last_command=agent_cmd,
+            run_as_user=run_as_user,
             status="active",
         )
         self._db.add(session)
@@ -172,7 +167,7 @@ class PlatformCronExecutor:
         # Link cron to this new session
         cron.session_id = session_id
         logger.info("Created session %s for cron %d", tmux_name, cron.id)
-        return tmux_name
+        return session
 
     async def _record(self, cron: PlatformCron, result: str) -> str:
         """Record execution result."""
@@ -187,13 +182,3 @@ class PlatformCronExecutor:
         cron.execution_log = log[-50:]
 
         return result
-
-    @staticmethod
-    async def _tmux_exists(tmux_name: str) -> bool:
-        proc = await asyncio.create_subprocess_shell(
-            f"tmux has-session -t {tmux_name} 2>/dev/null",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        await proc.wait()
-        return proc.returncode == 0

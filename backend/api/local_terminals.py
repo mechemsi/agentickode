@@ -18,6 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_db
 from backend.models.local_sessions import LocalTerminalSession
+from backend.repositories.auth_repo import AuthRepository
+from backend.schemas.command_fields import ToolName
+from backend.services.local_tmux import start_tmux, tmux_command, tmux_exists, user_to_resume_as
 from backend.services.workspace.platform_user import get_platform_run_as_user
 from backend.worker.broadcaster import broadcaster
 
@@ -25,20 +28,17 @@ logger = logging.getLogger("agentickode.api.local_terminals")
 router = APIRouter(tags=["local-terminals"])
 
 
-def _tmux(cmd: str, run_as_user: str | None) -> str:
-    """Wrap a tmux shell command to run as ``run_as_user`` via ``runuser``.
-
-    The tmux server is per-user, so create/send/attach/kill/has-session for a
-    given session must all run as the same user. No-op when ``run_as_user`` is
-    falsy (runs as the backend process user — pre-existing behaviour).
-    """
-    if not run_as_user:
-        return cmd
-    return f"runuser -l {shlex.quote(run_as_user)} -c {shlex.quote(cmd)}"
+async def _start_tmux(
+    db: AsyncSession, session_id: str, tmux_name: str, run_as_user: str | None, env: dict[str, str]
+) -> None:
+    try:
+        await start_tmux(db, session_id, tmux_name, run_as_user, env)
+    except RuntimeError as error:
+        raise HTTPException(500, str(error)) from error
 
 
 class CreateSessionRequest(BaseModel):
-    agent_name: str
+    agent_name: ToolName
     display_name: str | None = None
 
 
@@ -75,8 +75,9 @@ async def list_local_sessions(db: AsyncSession = Depends(get_db)):
     # Verify active sessions still have tmux running
     verified = []
     for s in sessions:
-        if s.status == "active" and not await _tmux_exists(s.tmux_name, s.run_as_user):
+        if s.status == "active" and not await tmux_exists(s.tmux_name, s.run_as_user):
             s.status = "closed"
+            await AuthRepository(db).delete_terminal_token(s.session_id)
         verified.append(s)
     await db.commit()
     return verified
@@ -108,22 +109,13 @@ async def create_local_session(
     else:
         agent_launch = body.agent_name
 
-    proc = await asyncio.create_subprocess_shell(
-        _tmux(f"tmux new-session -d -s {tmux_name} -x 120 -y 40", run_as_user),
-        env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    await proc.wait()
-    if proc.returncode != 0:
-        stderr = (await proc.stderr.read()).decode() if proc.stderr else ""
-        raise HTTPException(500, f"Failed to create tmux session: {stderr}")
+    await _start_tmux(db, session_id, tmux_name, run_as_user, env)
 
     # Enable mouse scrolling and increase scrollback
     await asyncio.create_subprocess_shell(
-        _tmux(
-            f"tmux set-option -t {tmux_name} mouse on && "
-            f"tmux set-option -t {tmux_name} history-limit 10000",
+        tmux_command(
+            f"tmux set-option -t {shlex.quote(tmux_name)} mouse on && "
+            f"tmux set-option -t {shlex.quote(tmux_name)} history-limit 10000",
             run_as_user,
         ),
         env=env,
@@ -131,7 +123,10 @@ async def create_local_session(
 
     # Send the agent launch command into the shell
     await asyncio.create_subprocess_shell(
-        _tmux(f"tmux send-keys -t {tmux_name} '{agent_launch}' Enter", run_as_user),
+        tmux_command(
+            f"tmux send-keys -t {shlex.quote(tmux_name)} {shlex.quote(agent_launch)} Enter",
+            run_as_user,
+        ),
         env=env,
     )
 
@@ -205,16 +200,16 @@ async def resume_local_session(
     if not session:
         raise HTTPException(404, "Session not found")
 
-    run_as_user = session.run_as_user
-
     # If tmux is already running, just mark active
-    if await _tmux_exists(session.tmux_name, run_as_user):
+    if await tmux_exists(session.tmux_name, session.run_as_user):
         session.status = "active"
         session.last_activity_at = datetime.now(UTC)
         await db.commit()
         await db.refresh(session)
         return session
 
+    run_as_user = await user_to_resume_as(db, session)
+    session.run_as_user = run_as_user
     env = {
         **os.environ,
         "TERM": "xterm-256color",
@@ -222,22 +217,14 @@ async def resume_local_session(
     }
 
     # Re-create tmux session with the same name
-    proc = await asyncio.create_subprocess_shell(
-        _tmux(f"tmux new-session -d -s {session.tmux_name} -x 120 -y 40", run_as_user),
-        env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    await proc.wait()
-    if proc.returncode != 0:
-        stderr = (await proc.stderr.read()).decode() if proc.stderr else ""
-        raise HTTPException(500, f"Failed to create tmux session: {stderr}")
+    tmux_name = shlex.quote(session.tmux_name)
+    await _start_tmux(db, session_id, str(session.tmux_name), run_as_user, env)
 
     # Enable mouse scrolling and increase scrollback
     await asyncio.create_subprocess_shell(
-        _tmux(
-            f"tmux set-option -t {session.tmux_name} mouse on && "
-            f"tmux set-option -t {session.tmux_name} history-limit 10000",
+        tmux_command(
+            f"tmux set-option -t {tmux_name} mouse on && "
+            f"tmux set-option -t {tmux_name} history-limit 10000",
             run_as_user,
         ),
         env=env,
@@ -249,7 +236,7 @@ async def resume_local_session(
     else:
         agent_cmd = session.last_command or session.agent_name
     await asyncio.create_subprocess_shell(
-        _tmux(f"tmux send-keys -t {session.tmux_name} '{agent_cmd}' Enter", run_as_user),
+        tmux_command(f"tmux send-keys -t {tmux_name} {shlex.quote(agent_cmd)} Enter", run_as_user),
         env=env,
     )
 
@@ -278,11 +265,14 @@ async def close_local_session(
 
     # Kill tmux (as the user that owns the session's tmux server)
     await asyncio.create_subprocess_shell(
-        _tmux(f"tmux kill-session -t {session.tmux_name} 2>/dev/null || true", session.run_as_user)
+        tmux_command(
+            f"tmux kill-session -t {shlex.quote(session.tmux_name)} 2>/dev/null || true",
+            session.run_as_user,
+        )
     )
 
     await db.delete(session)
-    await db.commit()
+    await AuthRepository(db).delete_terminal_token(session_id)
 
     logger.info("Deleted local terminal session %s", session_id)
 
@@ -295,14 +285,3 @@ async def close_local_session(
     )
 
     return {"status": "deleted"}
-
-
-async def _tmux_exists(tmux_name: str, run_as_user: str | None = None) -> bool:
-    """Check if a tmux session exists (on the owning user's tmux server)."""
-    proc = await asyncio.create_subprocess_shell(
-        _tmux(f"tmux has-session -t {tmux_name} 2>/dev/null", run_as_user),
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    await proc.wait()
-    return proc.returncode == 0

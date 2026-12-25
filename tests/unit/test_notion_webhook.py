@@ -7,7 +7,14 @@
 import pytest
 from httpx import AsyncClient
 
+from backend.config import settings
 from backend.models import ProjectConfig
+
+
+@pytest.fixture(autouse=True)
+def _signed_requests(client, monkeypatch):
+    monkeypatch.setattr(settings, "notion_webhook_secret", "topsecret")
+    client.headers["X-AgenticKode-Token"] = "topsecret"
 
 
 @pytest.fixture()
@@ -52,7 +59,8 @@ def _make_page(
 
 
 class TestNotionWebhook:
-    async def test_verification_handshake(self, client: AsyncClient):
+    async def test_verification_handshake(self, client: AsyncClient, monkeypatch):
+        monkeypatch.setattr(settings, "notion_webhook_secret", "")
         resp = await client.post(
             "/api/webhooks/notion", json={"verification_token": "notion-tok-123"}
         )

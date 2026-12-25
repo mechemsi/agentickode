@@ -6,7 +6,7 @@
 
 from fastmcp import Context
 
-from backend.mcp.tools.projects import _api
+from backend.mcp.tools.projects import _api, url_part
 
 
 async def list_automation_rules(ctx: Context, project_id: str) -> dict:
@@ -18,7 +18,7 @@ async def list_automation_rules(ctx: Context, project_id: str) -> dict:
     Returns:
         List of automation rules with event filters and action configs.
     """
-    return await _api(ctx, "get", f"/projects/{project_id}/automation-rules")
+    return await _api(ctx, "get", f"/projects/{url_part(project_id)}/automation-rules")
 
 
 async def create_automation_rule(
@@ -48,7 +48,7 @@ async def create_automation_rule(
     return await _api(
         ctx,
         "post",
-        f"/projects/{project_id}/automation-rules",
+        f"/projects/{url_part(project_id)}/automation-rules",
         json={
             "name": name,
             "event_source": event_source,

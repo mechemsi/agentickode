@@ -121,6 +121,9 @@ jobs:
           # tests/upgrade creates its own database on this server
           DATABASE_URL: postgresql+asyncpg://agentickode:agentickode@localhost:5432/agentickode
 
+      - name: Tests that need root, in a container
+        run: make test-root
+
       - name: Upload coverage artifact
         if: always()
         uses: actions/upload-artifact@v4

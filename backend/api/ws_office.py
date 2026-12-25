@@ -8,9 +8,10 @@ import asyncio
 import json
 import logging
 
-from fastapi import APIRouter, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket
 from sqlalchemy import select
 
+from backend.api.ws_sending import send_until_closed
 from backend.database import async_session
 from backend.models import CliSession, TaskRun, WorkspaceServer
 from backend.models.local_sessions import LocalTerminalSession
@@ -212,6 +213,31 @@ def _translate_event(event: dict) -> dict | None:
     return None
 
 
+async def _send_office(websocket: WebSocket, queue: asyncio.Queue[dict]) -> None:
+    state = await _build_initial_state()
+    await websocket.send_text(json.dumps(state, default=str))
+
+    while True:
+        event = await queue.get()
+        # Direct office events (from office_event()) are already formatted
+        if event.get("type") in (
+            "agent_spawned",
+            "agent_moving",
+            "agent_seated",
+            "activity_changed",
+            "agent_error",
+            "agent_finished",
+            "agent_left",
+            "room_status",
+        ):
+            await websocket.send_text(json.dumps(event, default=str))
+            continue
+        # TaskRun events need translation
+        office_event = _translate_event(event)
+        if office_event:
+            await websocket.send_text(json.dumps(office_event, default=str))
+
+
 @router.websocket("/ws/office")
 async def ws_office(websocket: WebSocket):
     """Stream office state and live agent events for the 8-bit office view."""
@@ -219,29 +245,6 @@ async def ws_office(websocket: WebSocket):
     queue: asyncio.Queue[dict] = asyncio.Queue(maxsize=64)
     broadcaster.subscribe_office(queue)
     try:
-        state = await _build_initial_state()
-        await websocket.send_text(json.dumps(state, default=str))
-
-        while True:
-            event = await queue.get()
-            # Direct office events (from office_event()) are already formatted
-            if event.get("type") in (
-                "agent_spawned",
-                "agent_moving",
-                "agent_seated",
-                "activity_changed",
-                "agent_error",
-                "agent_finished",
-                "agent_left",
-                "room_status",
-            ):
-                await websocket.send_text(json.dumps(event, default=str))
-                continue
-            # TaskRun events need translation
-            office_event = _translate_event(event)
-            if office_event:
-                await websocket.send_text(json.dumps(office_event, default=str))
-    except WebSocketDisconnect:
-        pass
+        await send_until_closed(websocket, _send_office(websocket, queue))
     finally:
         broadcaster.unsubscribe_office(queue)

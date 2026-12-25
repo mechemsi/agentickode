@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from backend.services.adapters.cli_adapter import CLIAdapter
-from backend.services.adapters.cli_wrappers import wrap_for_user
 from backend.services.adapters.factory import AdapterFactory
 from backend.services.adapters.ollama_adapter import OllamaAdapter
 from backend.services.adapters.openhands_adapter import OpenHandsAdapter
@@ -122,6 +121,23 @@ class TestCLIAdapter:
         assert result == "generated output"
         assert ssh.run_command.call_count == 3
 
+    async def test_generate_raises_when_the_agent_fails(self, caplog):
+        ssh = AsyncMock()
+        ssh.run_command.side_effect = [
+            ("/tmp/xyz\n", "", 0),  # write prompt file
+            ("Invalid API key ghp_made_up", "bad token", 1),  # agent run
+            ("", "", 0),  # cleanup
+        ]
+        adapter = CLIAdapter(ssh, "claude", server_name="ws-01")
+
+        with pytest.raises(RuntimeError) as error:
+            await adapter.generate("hello prompt")
+
+        assert str(error.value) == "agent/claude@ws-01 failed with exit code 1"
+        assert "rc=1" in caplog.text
+        assert "ghp_made_up" not in caplog.text and "bad token" not in caplog.text
+        assert ssh.run_command.await_args_list[-1].args[0] == "rm -f /tmp/xyz"
+
     async def test_run_task(self):
         ssh = AsyncMock()
         ssh.hostname = "10.0.0.1"
@@ -175,11 +191,9 @@ class TestCLIAdapter:
         adapter = CLIAdapter(ssh, "claude", worker_user="coder")
         result = await adapter.run_task("/workspace", "do work")
         assert result["output"] == "task output"
-        # The agent-run command should use _wrap_for_user (no _ENSURE_CODER_USER)
-        agent_cmd = ssh.run_command.call_args_list[2][0][0]
-        assert "runuser -u coder" in agent_cmd
-        # Should NOT contain useradd (that's the legacy path)
-        assert "useradd" not in agent_cmd
+        commands = [call.args[0] for call in ssh.run_command.call_args_list]
+        assert all(c.startswith("runuser -l coder ") for c in commands), commands
+        assert not any("useradd" in c for c in commands)
 
     async def test_run_task_legacy_non_root(self):
         ssh = AsyncMock()
@@ -199,15 +213,6 @@ class TestCLIAdapter:
         agent_cmd = ssh.run_command.call_args_list[2][0][0]
         assert "useradd" in agent_cmd
         assert "runuser -u coder" in agent_cmd
-
-    def test_wrap_for_user(self):
-        cmd = "cd /ws && cat /tmp/inst | claude --print"
-        result = wrap_for_user(cmd, "/ws", "/tmp/inst", "coder")
-        assert "chown -R coder:coder" in result
-        assert "runuser -u coder" in result
-        assert "/home/coder/.local/bin" in result
-        # Should NOT contain useradd
-        assert "useradd" not in result
 
 
 class TestAdapterFactory:
@@ -266,6 +271,7 @@ class TestAdapterFactory:
         assert adapter.worker_user == "coder"
 
     def test_create_agent_adapter_cli_worker_user_not_ready(self):
+        """Never as root instead: the run sets the user up or stops."""
         client = MagicMock()
         openhands = AsyncMock()
         factory = AdapterFactory(http_client=client, openhands=openhands)
@@ -281,7 +287,7 @@ class TestAdapterFactory:
 
         adapter = factory.create_agent_adapter("claude", workspace_server=ws)
         assert isinstance(adapter, CLIAdapter)
-        assert adapter.worker_user is None
+        assert adapter.worker_user == "coder"
 
     def test_create_cli_without_workspace_raises(self):
         client = MagicMock()

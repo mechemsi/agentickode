@@ -10,6 +10,7 @@ import logging
 import time
 from dataclasses import dataclass, field
 
+from backend.services.command_values import quote_path
 from backend.services.workspace.command_executor import CommandExecutor
 from backend.services.workspace.readiness_checks import (
     CheckDef,
@@ -113,7 +114,7 @@ class WorkspaceReadinessService:
 
     async def _run_check(self, check_def: CheckDef, cwd: str) -> CheckResult:
         """Execute a single check via SSH, capture output."""
-        cmd = f"cd {cwd} && {check_def.command}"
+        cmd = f"cd {quote_path(cwd)} && {check_def.command}"
         start = time.monotonic()
         try:
             if self._worker_user:

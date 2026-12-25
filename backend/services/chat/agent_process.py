@@ -24,8 +24,12 @@ import os
 import shlex
 import shutil
 import tempfile
+import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+
+from backend.services.auth.agent_token import make_agent_token, remove_agent_token
+from backend.services.auth.internal_token import AGENT_TOKEN_ENV
 
 logger = logging.getLogger("agentickode.chat.agent_process")
 
@@ -96,13 +100,14 @@ class InvocationResult:
     stream_events: list[dict]
 
 
-def _write_mcp_config(platform_url: str) -> str:
+def _write_mcp_config(platform_url: str, token: str) -> str:
     """Write MCP config file pointing to the platform's SSE endpoint."""
     mcp_config = {
         "mcpServers": {
             "agentickode": {
                 "type": "sse",
                 "url": f"{platform_url}/mcp/sse",
+                "headers": {"Authorization": f"Bearer {token}"} if token else {},
             }
         }
     }
@@ -200,7 +205,9 @@ async def invoke_agent(
 
     # Write message to file to avoid shell escaping issues
     msg_path = _write_message_file(message)
-    mcp_config_path = _write_mcp_config(platform_url)
+    token_name = f"chat-{uuid.uuid4().hex}"
+    token = await make_agent_token(token_name)
+    mcp_config_path = _write_mcp_config(platform_url, token)
     if run_as_user:
         _grant_user_read(run_as_user, msg_path, mcp_config_path)
 
@@ -210,7 +217,7 @@ async def invoke_agent(
         # For Claude, use file input instead of inline message
         if agent_name == "claude":
             cmd_str = template.replace("-p {message}", "").format(
-                session_id=session_id,
+                session_id=shlex.quote(session_id),
                 mcp_config=mcp_config_path,
             )
             # Pipe message file to stdin
@@ -218,12 +225,12 @@ async def invoke_agent(
         else:
             cmd_str = template.format(
                 message=msg_path,
-                session_id=session_id,
+                session_id=shlex.quote(session_id),
                 mcp_config=mcp_config_path,
             )
 
         cmd_str = _wrap_runuser(cmd_str, run_as_user)
-        env = {**os.environ, "AGENTICKODE_URL": platform_url}
+        env = {**os.environ, "AGENTICKODE_URL": platform_url, AGENT_TOKEN_ENV: token}
 
         logger.info("Invoking %s (session=%s, new=%s)", agent_name, session_id[:8], is_new_session)
 
@@ -260,10 +267,10 @@ async def invoke_agent(
         )
 
     finally:
-        # Clean up temp files
         for path in (msg_path, mcp_config_path):
             with contextlib.suppress(OSError):
                 os.unlink(path)
+        await remove_agent_token(token_name)
 
 
 async def invoke_agent_streaming(
@@ -290,7 +297,9 @@ async def invoke_agent_streaming(
         return
 
     msg_path = _write_message_file(message)
-    mcp_config_path = _write_mcp_config(platform_url)
+    token_name = f"chat-{uuid.uuid4().hex}"
+    token = await make_agent_token(token_name)
+    mcp_config_path = _write_mcp_config(platform_url, token)
     if run_as_user:
         _grant_user_read(run_as_user, msg_path, mcp_config_path)
 
@@ -298,19 +307,19 @@ async def invoke_agent_streaming(
         template = cmds["new"] if is_new_session else cmds["resume"]
         if agent_name == "claude":
             cmd_str = template.replace("-p {message}", "").format(
-                session_id=session_id,
+                session_id=shlex.quote(session_id),
                 mcp_config=mcp_config_path,
             )
             cmd_str = f"cat {msg_path} | {cmd_str.strip()}"
         else:
             cmd_str = template.format(
                 message=msg_path,
-                session_id=session_id,
+                session_id=shlex.quote(session_id),
                 mcp_config=mcp_config_path,
             )
 
         cmd_str = _wrap_runuser(cmd_str, run_as_user)
-        env = {**os.environ, "AGENTICKODE_URL": platform_url}
+        env = {**os.environ, "AGENTICKODE_URL": platform_url, AGENT_TOKEN_ENV: token}
 
         proc = await asyncio.create_subprocess_shell(
             cmd_str,
@@ -369,6 +378,7 @@ async def invoke_agent_streaming(
         for path in (msg_path, mcp_config_path):
             with contextlib.suppress(OSError):
                 os.unlink(path)
+        await remove_agent_token(token_name)
 
 
 def _parse_stream_output(stdout: str, agent_name: str) -> tuple[str, list[dict]]:

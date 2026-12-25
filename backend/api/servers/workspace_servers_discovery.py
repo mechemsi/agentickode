@@ -22,6 +22,7 @@ from backend.services.workspace.agent_discovery import AgentDiscoveryService
 from backend.services.workspace.command_executor import executor_for_server
 from backend.services.workspace.project_discovery import ProjectDiscoveryService
 from backend.services.workspace.ssh_service import SSHService
+from backend.services.workspace.worker_executor import WorkerUserError, as_worker
 
 router = APIRouter(tags=["workspace-servers"])
 
@@ -103,8 +104,12 @@ async def deploy_key_to_server(
         ]
         await repo.replace_agents_for_context(server.id, "worker", worker_agents)
 
-        proj_discovery = ProjectDiscoveryService(ssh)
-        discovered = await _scan_all_roots(proj_discovery, server)
+        proj_discovery = ProjectDiscoveryService(as_worker(ssh, server.worker_user))
+        try:
+            discovered = await _scan_all_roots(proj_discovery, server)
+        except WorkerUserError as exc:
+            server = await repo.update(server, {"error_message": str(exc)})
+            discovered = []
         for dp in discovered:
             existing = await project_repo.find_by_repo(dp.owner, dp.name)
             if existing is None:
@@ -191,7 +196,7 @@ async def scan_workspace_server(
 
     # Discover projects
     try:
-        proj_discovery = ProjectDiscoveryService(ssh)
+        proj_discovery = ProjectDiscoveryService(as_worker(ssh, server.worker_user))
         discovered = await _scan_all_roots(proj_discovery, server)
     except Exception as exc:
         await repo.update(server, {"status": "error", "error_message": str(exc)})

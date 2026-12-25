@@ -64,16 +64,11 @@ class AdapterFactory:
                 needs_non_root=False,
             )
 
-        worker_user = (
-            workspace_server.worker_user
-            if getattr(workspace_server, "worker_user_status", None) == "ready"
-            else None
-        )
         return CLIAdapter(
             ssh,
             agent_name,
             server_name=workspace_server.name,
-            worker_user=worker_user,
+            worker_user=workspace_server.worker_user or None,
             command_templates=command_templates,
             needs_non_root=needs_non_root,
         )

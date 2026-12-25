@@ -153,11 +153,11 @@ class SSHService:
                 client_keys=[],  # Disable key auth — force password only
                 known_hosts=None,
             ) as conn:
-                # Use heredoc-style to avoid shell quoting issues with the key
+                quoted_key = shlex.quote(pub_key)
                 cmd = (
                     "mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
-                    f"grep -qxF '{pub_key}' ~/.ssh/authorized_keys 2>/dev/null || "
-                    f"printf '%s\\n' '{pub_key}' >> ~/.ssh/authorized_keys ; "
+                    f"grep -qxF -- {quoted_key} ~/.ssh/authorized_keys 2>/dev/null || "
+                    f"printf '%s\\n' {quoted_key} >> ~/.ssh/authorized_keys ; "
                     "chmod 600 ~/.ssh/authorized_keys"
                 )
                 result = await conn.run(cmd, timeout=15, check=False)
@@ -188,7 +188,9 @@ class SSHService:
         "$HOME/.local/bin:$HOME/.claude/bin:$HOME/go/bin:$HOME/.cargo/bin:$HOME/.npm-global/bin"
     )
 
-    async def run_command(self, cmd: str, timeout: int = 30) -> tuple[str, str, int]:
+    async def run_command(
+        self, cmd: str, timeout: int = 30, *, stdin: str | None = None
+    ) -> tuple[str, str, int]:
         """Run a command via SSH. Returns (stdout, stderr, exit_code)."""
         wrapped = f'export PATH="{self._EXTRA_PATH}:$PATH" && {cmd}'
         start = time.monotonic()
@@ -214,7 +216,7 @@ class SSHService:
         try:
             async with conn:
                 result = await asyncio.wait_for(
-                    conn.run(wrapped, timeout=timeout, check=False),
+                    conn.run(wrapped, input=stdin, timeout=timeout, check=False),
                     timeout=timeout + 5,
                 )
                 return (
@@ -256,10 +258,10 @@ class SSHService:
             # process detached and exits immediately.
             # The key: `conn.run` waits for the remote *shell* to exit, so we
             # make the shell itself exit right away after spawning the bg job.
-            detach_cmd = (
-                f"bash -c 'nohup setsid bash -c {shlex.quote(wrapped)} "
-                f"</dev/null >/dev/null 2>&1 & exit 0'"
+            detached = (
+                f"nohup setsid bash -c {shlex.quote(wrapped)} </dev/null >/dev/null 2>&1 & exit 0"
             )
+            detach_cmd = f"bash -c {shlex.quote(detached)}"
             await asyncio.wait_for(
                 conn.run(detach_cmd, check=False),
                 timeout=timeout,

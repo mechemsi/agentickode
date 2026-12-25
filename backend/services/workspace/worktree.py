@@ -8,8 +8,8 @@ Adapted from myDash's ``host-gateway/app/fix_issue.py`` — same shape
 (timestamp suffix, ``.worktrees/`` inside project dir, pure naming
 function separate from IO) but driven through ``CommandExecutor``
 instead of host-side setpriv subprocess calls. Autodev workspaces live
-on a remote workspace server reached over SSH, so we don't need the
-``setpriv --reuid=1000`` wrapping — we already SSH as the right user.
+on a workspace server, and the executor already works as the right user
+(``worker_executor``).
 
 Public surface:
 * ``make_worktree_paths(project_root, run_id)`` — pure, IO-free.
@@ -33,7 +33,7 @@ logger = logging.getLogger("agentickode.worktree")
 # command string and we use shlex.quote on every interpolation, so this
 # is belt-and-suspenders — but a malicious project root would still be
 # rejected up front rather than passed through into a `git -C` argv.
-_PATH_RE = re.compile(r"^/[A-Za-z0-9_./\-]+$")
+_PATH_RE = re.compile(r"/[A-Za-z0-9_./\-]+")
 
 # Per-command timeout in seconds. Worktree create on a slow disk + cold
 # git index can take a while; 60s is enough for normal repos without
@@ -66,7 +66,7 @@ def make_worktree_paths(project_root: str, run_id: int) -> WorktreePaths:
     use so downstream string interpolation can't produce double slashes
     and round-trips through ``WorktreePaths`` stay stable.
     """
-    if not _PATH_RE.match(project_root):
+    if not _PATH_RE.fullmatch(project_root):
         raise ValueError(f"unsafe project_root: {project_root!r}")
     normalized_root = project_root.rstrip("/") or "/"
     ts = int(time.time())
@@ -83,13 +83,8 @@ class WorktreeManager:
     after a partial failure are safe.
     """
 
-    def __init__(self, executor: CommandExecutor, worker_user: str | None = None):
+    def __init__(self, executor: CommandExecutor):
         self._executor = executor
-        # When set, the parent ``.worktrees/`` dir is chown'd to this user
-        # after creation so the agent (running as the worker user, not
-        # root) can write into it. Skip when the executor is local — we
-        # don't have a privileged drop pattern there.
-        self._worker_user = worker_user
 
     async def create(self, paths: WorktreePaths) -> None:
         """Ensure the worktree exists and is on the requested branch.
@@ -114,15 +109,6 @@ class WorktreeManager:
         parent = f"{project_root}/.worktrees"
         mkdir = f"mkdir -p {shlex.quote(parent)}"
         await self._executor.run_command(mkdir, timeout=10)
-        if self._worker_user:
-            # Best-effort chown so the agent can write into the parent
-            # when ``git worktree add`` runs as the worker user. Failures
-            # are non-fatal — let the git step surface a clearer error.
-            chown = (
-                f"chown {shlex.quote(self._worker_user)}:{shlex.quote(self._worker_user)} "
-                f"{shlex.quote(parent)}"
-            )
-            await self._executor.run_command(chown, timeout=10)
 
         # ``git -C <root> worktree add -b <branch> <dir>``
         cmd = (
@@ -187,7 +173,7 @@ class WorktreeManager:
         Used by the orphan-cleanup scheduler. The base repo itself is
         included by ``git worktree list`` — caller filters it out.
         """
-        if not _PATH_RE.match(project_root):
+        if not _PATH_RE.fullmatch(project_root):
             raise ValueError(f"unsafe project_root: {project_root!r}")
         cmd = f"git -C {shlex.quote(project_root)} worktree list --porcelain"
         stdout, stderr, rc = await self._executor.run_command(cmd, timeout=30)

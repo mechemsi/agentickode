@@ -42,7 +42,6 @@ const sampleServer = {
   error_message: null,
   worker_user: "coder",
   worker_user_status: null,
-  worker_user_password: null,
   setup_log: null,
   agent_count: 2,
   project_count: 1,

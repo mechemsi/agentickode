@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, field_validator
 
+from backend.schemas.command_fields import OptionalPath, OptionalUserName, ProjectId, RepoName
+
 
 class ThresholdRule(BaseModel):
     metric: str  # test_coverage, lint_errors
@@ -28,19 +30,19 @@ class AutonomyConfig(BaseModel):
 
 
 class ProjectConfigCreate(BaseModel):
-    project_id: str
+    project_id: ProjectId
     project_slug: str
     repo_owner: str
-    repo_name: str
+    repo_name: RepoName
     default_branch: str = "main"
     task_source: str = "plane"
     git_provider: str = "gitea"
     workspace_config: dict[str, Any] | None = None
     ai_config: dict[str, Any] | None = None
     workspace_server_ids: list[int] = []
-    workspace_path: str | None = None
+    workspace_path: OptionalPath | None = None
     local_path: str | None = None
-    worker_user_override: str | None = None
+    worker_user_override: OptionalUserName | None = None
     git_provider_token: str | None = None
     integration_config: dict[str, Any] | None = None
     poll_enabled: bool = False
@@ -58,16 +60,16 @@ class ProjectConfigCreate(BaseModel):
 class ProjectConfigUpdate(BaseModel):
     project_slug: str | None = None
     repo_owner: str | None = None
-    repo_name: str | None = None
+    repo_name: RepoName | None = None
     default_branch: str | None = None
     task_source: str | None = None
     git_provider: str | None = None
     workspace_config: dict[str, Any] | None = None
     ai_config: dict[str, Any] | None = None
     workspace_server_ids: list[int] | None = None
-    workspace_path: str | None = None
+    workspace_path: OptionalPath | None = None
     local_path: str | None = None
-    worker_user_override: str | None = None
+    worker_user_override: OptionalUserName | None = None
     git_provider_token: str | None = None
     autonomy_config: AutonomyConfig | None = None
     integration_config: dict[str, Any] | None = None

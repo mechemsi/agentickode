@@ -95,8 +95,8 @@ async def trigger_pr_review(
     Unlike the webhook, this is an explicit request — it runs the ``pr_review``
     flow prompt and does not require the ``ai-review`` label. When
     ``CI_TRIGGER_SECRET`` is configured, callers must present a matching
-    ``X-CI-Token`` header (constant-time compared); when it is unset the endpoint
-    is open (protect it at the network layer).
+    ``X-CI-Token`` header (constant-time compared); when it is unset the caller
+    needs an API token.
     """
     if settings.ci_trigger_secret and not verify_shared_secret(
         settings.ci_trigger_secret, x_ci_token

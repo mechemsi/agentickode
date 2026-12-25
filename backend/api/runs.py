@@ -21,6 +21,7 @@ from backend.schemas import (
     TaskRunDetail,
 )
 from backend.services.agent_resolver import can_run_agent
+from backend.services.auth.local_runs import refuse_local_runs_to_terminals
 from backend.services.workspace.workspace_selector import select_workspace_for_run
 
 logger = logging.getLogger("agentickode.runs")
@@ -71,6 +72,7 @@ async def create_run(req: CreateRunRequest, db: AsyncSession = Depends(get_db)):
     project = await db.get(ProjectConfig, req.project_id)
     if not project:
         raise HTTPException(404, f"Project {req.project_id} not found")
+    await refuse_local_runs_to_terminals(db, req.project_id, req.workspace_server_id)
     if req.agent_override:
         await _check_agent_override(req.agent_override, req.flow_prompt_id, db)
 

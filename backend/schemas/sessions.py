@@ -8,11 +8,13 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from backend.schemas.command_fields import ToolName, UserName
+
 
 class CliSessionCreate(BaseModel):
     workspace_server_id: int
-    agent_name: str
-    user_context: str = "coder"
+    agent_name: ToolName
+    user_context: UserName = "coder"
     project_id: str | None = None
     workspace_path: str | None = None
     display_name: str | None = None

@@ -24,7 +24,7 @@ Check the status of runs, system health, and analytics on the AgenticKode platfo
 Show active runs and quick health:
 
 ```bash
-curl -s http://localhost:8000/api/runs | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/runs | python3 -c "
 import json, sys
 runs = json.load(sys.stdin)
 active = [r for r in runs if r['status'] in ('pending', 'running', 'awaiting_approval')]
@@ -44,7 +44,7 @@ for r in recent:
 Then check health:
 
 ```bash
-curl -s http://localhost:8000/api/health | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/health | python3 -c "
 import json, sys
 h = json.load(sys.stdin)
 print(f'Health: {h.get(\"status\", \"unknown\")}')
@@ -57,7 +57,7 @@ for k, v in h.items():
 ### Run Detail
 
 ```bash
-curl -s http://localhost:8000/api/runs/<RUN_ID> | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/runs/<RUN_ID> | python3 -c "
 import json, sys
 r = json.load(sys.stdin)
 print(f'Run #{r[\"id\"]}')
@@ -77,7 +77,7 @@ print(f'  Updated: {r.get(\"updated_at\", \"\")}')
 ### Analytics
 
 ```bash
-curl -s http://localhost:8000/api/analytics/summary | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/analytics/summary | python3 -c "
 import json, sys
 a = json.load(sys.stdin)
 print('=== Analytics ===')

@@ -1,8 +1,9 @@
 -- Invented data as a v0.5.2 install (schema revision 038) holds it.
 -- Columns that v0.5.2 filled in from Python defaults are spelled out here.
 
-INSERT INTO workspace_servers (id, name, hostname, port, username, workspace_root, status, worker_user)
-VALUES (71, 'build-1', 'build-1.invalid', 2222, 'root', '/srv/work', 'online', 'coder');
+INSERT INTO workspace_servers (id, name, hostname, port, username, workspace_root, status, worker_user,
+    worker_user_password)
+VALUES (71, 'build-1', 'build-1.invalid', 2222, 'root', '/srv/work', 'online', 'coder', 'plain pw');
 
 INSERT INTO project_configs (
     project_id, project_slug, repo_owner, repo_name, default_branch, task_source, git_provider,
@@ -80,3 +81,6 @@ INSERT INTO platform_crons (
     83, 'nightly check', 'Added by hand', '0 3 * * *', 'Check the build', 'claude', false, 4,
     '[{"result": "success"}]'
 );
+
+INSERT INTO git_connections (id, name, provider, base_url, token_enc, scope, project_id, is_default)
+VALUES (84, 'house git', 'gitea', 'https://git.invalid', 'gAAAA-invented-token', 'project', 'acme/shop', true);

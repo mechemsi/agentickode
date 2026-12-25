@@ -134,7 +134,8 @@ def deserialize_entity(
             else:
                 kwargs[fk.column] = None
             continue
-        if key not in column_names:
+        # Files from older versions can hold fields that are no longer exported
+        if key not in column_names or key in cfg.excluded_fields:
             continue
 
         # Decrypt secrets

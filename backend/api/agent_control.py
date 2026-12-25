@@ -13,6 +13,7 @@ from pydantic import BaseModel
 
 from backend.database import async_session
 from backend.models import TaskRun
+from backend.services.auth.local_runs import refuse_local_runs_to_terminals
 from backend.worker.phases._helpers import get_ssh_for_run
 
 router = APIRouter(tags=["agent-control"])
@@ -34,9 +35,8 @@ async def send_agent_message(run_id: int, body: AgentMessage):
         tmux_name = f"autodev-{run_id}"
 
         # Send keys to tmux
-        escaped = body.message.replace('"', '\\"')
         await ssh.run_command(
-            f'tmux send-keys -t {tmux_name} "{escaped}" Enter 2>/dev/null || true',
+            f"tmux send-keys -t {tmux_name} -- {shlex.quote(body.message)} Enter 2>/dev/null || true",
             timeout=10,
         )
 
@@ -55,9 +55,9 @@ async def pause_agent(run_id: int):
         workspace = run.workspace_path or ""
 
         # Kill the claude process for this workspace
-        ws = shlex.quote(workspace)
+        pattern = shlex.quote(f"claude.*{workspace}")
         await ssh.run_command(
-            f"pkill -INT -f 'claude.*{ws}' 2>/dev/null || true",
+            f"pkill -INT -f {pattern} 2>/dev/null || true",
             timeout=10,
         )
 
@@ -71,6 +71,7 @@ async def resume_agent(run_id: int, body: AgentMessage | None = None):
         run = await session.get(TaskRun, run_id)
         if not run:
             raise HTTPException(404, "Run not found")
+        await refuse_local_runs_to_terminals(session, run.project_id, run.workspace_server_id)
 
         # Re-queue the run for processing
         if run.status in ("failed", "completed"):

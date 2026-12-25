@@ -22,7 +22,9 @@ class CommandExecutor(Protocol):
     hostname: str
     username: str
 
-    async def run_command(self, cmd: str, timeout: int = 30) -> tuple[str, str, int]:
+    async def run_command(
+        self, cmd: str, timeout: int = 30, *, stdin: str | None = None
+    ) -> tuple[str, str, int]:
         """Run a command. Returns (stdout, stderr, exit_code)."""
         ...
 

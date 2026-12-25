@@ -28,6 +28,7 @@ import { AGENT_NAMES, VISIBLE_AGENTS } from "../types";
 import type { ElementType } from "react";
 import { useConfirm } from "../components/shared/ConfirmDialog";
 import { useToast } from "../components/shared/Toast";
+import ApiTokens from "../components/settings/ApiTokens";
 import BackupExport from "../components/settings/BackupExport";
 import BackupImport from "../components/settings/BackupImport";
 import NotificationSettings from "../components/settings/NotificationSettings";
@@ -439,6 +440,8 @@ export default function Settings() {
       <NotificationSettings />
 
       {/* Backup / Config Export-Import */}
+      <ApiTokens />
+
       <BackupExport />
       <BackupImport />
 

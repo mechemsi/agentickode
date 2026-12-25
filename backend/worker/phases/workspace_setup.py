@@ -10,7 +10,6 @@ All operations execute on the remote workspace server via SSH.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import shlex
 from collections.abc import Awaitable, Callable
@@ -21,11 +20,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import TaskRun
 from backend.repositories.readiness_repo import WorkspaceReadinessRepository
+from backend.services.command_values import validate_git_ref
 from backend.services.container import ServiceContainer
 from backend.services.git import RemoteGitOps, get_git_provider
 from backend.services.git.ops import get_repo_https_url
 from backend.services.http_client import get_http_client
-from backend.services.workspace.command_executor import CommandExecutor, executor_for_server
+from backend.services.workspace.command_executor import CommandExecutor
 from backend.services.workspace.local_path import LocalPathError, validate_local_path
 from backend.services.workspace.readiness_service import (
     TTL_DAYS,
@@ -34,6 +34,12 @@ from backend.services.workspace.readiness_service import (
 )
 from backend.services.workspace.sandbox import RemoteSandbox
 from backend.services.workspace.usernames import validate_username
+from backend.services.workspace.worker_executor import (
+    WorkerCommandService,
+    WorkerUserError,
+    prepare_folder,
+    worker_executor,
+)
 from backend.services.workspace.worktree import WorktreeManager, make_worktree_paths
 from backend.worker.broadcaster import broadcaster, make_log_metadata
 from backend.worker.phases._helpers import (
@@ -74,39 +80,25 @@ async def run(
 
     await _log(f"Connecting to workspace server for project {task_run.project_id}")
     server = await get_workspace_server(task_run, session)
-    ssh = executor_for_server(server)
-    await _log(f"Connected to {ssh.hostname}:{ssh.port} as {ssh.username}")
-
-    remote_git = RemoteGitOps(ssh)
-    remote_sandbox = RemoteSandbox(ssh)
-
     project = await get_project_config(task_run, session)
     ws_cfg = task_run.workspace_config or {}
     ws_type = ws_cfg.get("workspace_type", "existing")
 
-    # Effective worker user: project override > server default. Used for
-    # ``chown`` decisions and the safe.directory git config. Step-level
+    # Effective worker user: project override > server default. Step-level
     # ``params.run_as`` is applied later in step runners, not here.
     worker_user = (project.worker_user_override if project else None) or server.worker_user
-    # Reject unsafe usernames before any of them flow into runuser/chown
-    # strings below. Falsy values (None/"") are fine — they just mean
-    # "no user drop".
+    # Falsy values (None/"") are fine, they just mean "no user drop".
     if worker_user:
         validate_username(worker_user, field="worker_user")
 
-    # ``runuser``-style chown / safe.directory wrapping is needed both for
-    # SSH-as-root (the historical case) and for local platform servers
-    # (``server_type='local'``) where ``LocalCommandService.username`` is
-    # the backend's own OS user and never equals ``"root"`` in SSH terms.
-    # Skip when we're already running as the target user — ``runuser``
-    # from a non-root caller typically fails without PAM/sudo config.
-    is_local_server = getattr(server, "server_type", None) == "local"
-    can_drop_privileges = ssh.username == "root"
-    needs_user_drop = (
-        bool(worker_user)
-        and worker_user != ssh.username
-        and (can_drop_privileges or is_local_server)
-    )
+    ssh = worker_executor(server, worker_user)
+    is_worker = isinstance(ssh, WorkerCommandService)
+    if is_worker:
+        await ssh.run_command("true")  # raises when this user is missing on the server
+    await _log(f"Connected to {ssh.hostname}:{ssh.port} as {ssh.username}")
+
+    remote_git = RemoteGitOps(ssh)
+    remote_sandbox = RemoteSandbox(ssh)
 
     # --- Local-path shortcut: skip clone entirely ----------------------
     # When ``project.local_path`` is set we assume the operator has the
@@ -125,10 +117,7 @@ async def run(
         workspace = status.path
         task_run.workspace_path = workspace
         repos_cloned: list[str] = [workspace]
-        # We deliberately skip the workspace-wide chown below: chown'ing
-        # the user's working copy would change ownership of their files.
-        # The per-worktree chown still runs when strategy=worktree, which
-        # only touches ``.worktrees/run-X-Y``.
+        # The folder is the operator's, so it is never handed over to the worker user.
     else:
         # Resolve full workspace path: prepend workspace_root for relative paths.
         raw_path = task_run.workspace_path
@@ -139,19 +128,12 @@ async def run(
             workspace = f"{workspace_root}/{raw_path}".rstrip("/")
         task_run.workspace_path = workspace
         repos_cloned = []
+        await prepare_folder(ssh, workspace, create=True)
 
     await _log(f"Workspace type={ws_type}, path={workspace}")
 
-    # Mark workspace safe for git to avoid "dubious ownership" errors
-    # when repo is cloned as root but operated by worker user
+    # Git refuses a folder of another user, like an operator's local_path
     await remote_git._mark_safe_directory(workspace)
-    if needs_user_drop:
-        safe_cmd = (
-            f"runuser -l {shlex.quote(worker_user)} -c "
-            f"'git config --global --add safe.directory {shlex.quote(workspace)}'"
-        )
-        with contextlib.suppress(Exception):
-            await ssh.run_command(safe_cmd, timeout=10)
 
     if local_path:
         # Nothing to clone or scaffold — the operator's checkout *is* the
@@ -159,7 +141,7 @@ async def run(
         # runs stay isolated under ``<local_path>/.worktrees/``.
         pass
     elif ws_type == "existing":
-        branch = str(task_run.default_branch)
+        branch = validate_git_ref(str(task_run.default_branch))
 
         # Ensure clone exists and is up-to-date
         if await remote_git.has_repo(workspace):
@@ -224,19 +206,16 @@ async def run(
             )
             if started:
                 await _log(f"Sandbox started at {url}")
+            elif is_worker:
+                raise WorkerUserError(
+                    f"The sandbox did not start. It runs as the worker user '{ssh.username}', who "
+                    "may not use Docker unless you allow it, and that is the same as being root. "
+                    "Use a server without a worker user for projects with a sandbox."
+                )
             else:
                 await _log("Sandbox failed to start", level="warning")
     else:
         raise ValueError(f"Unknown workspace_type: {ws_type}")
-
-    # Ensure worker user can access workspace (clone runs as root). Skip
-    # when ``local_path`` is in use — that's the operator's working copy
-    # and we must not rewrite ownership of their files.
-    if needs_user_drop and not local_path:
-        await _log(f"Setting workspace ownership to {worker_user}")
-        owned_quoted = shlex.quote(workspace)
-        user_quoted = shlex.quote(worker_user)
-        await ssh.run_command(f"chown -R {user_quoted}:{user_quoted} {owned_quoted}", timeout=60)
 
     workspace_result: dict = {"workspace_path": workspace, "repos_cloned": repos_cloned}
 
@@ -259,18 +238,8 @@ async def run(
         await _log(
             f"Creating worktree {paths.worktree_dir} on branch {paths.branch} (strategy=worktree)"
         )
-        manager = WorktreeManager(ssh, worker_user=worker_user if needs_user_drop else None)
+        manager = WorktreeManager(ssh)
         await manager.create(paths)
-
-        # Re-chown the new worktree so the worker user owns it (git
-        # worktree add inherits the caller's uid). This is always safe
-        # even with ``local_path`` — the worktree dir is new.
-        if needs_user_drop:
-            user_quoted = shlex.quote(worker_user)
-            await ssh.run_command(
-                f"chown -R {user_quoted}:{user_quoted} {shlex.quote(paths.worktree_dir)}",
-                timeout=60,
-            )
 
         # Mutate the run so every downstream phase sees the worktree as
         # *the* workspace + uses the per-run branch when committing.

@@ -11,16 +11,17 @@ For pr-review workflows, posts the AI review as a comment on the source PR.
 """
 
 import logging
-import shlex
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models import TaskRun
+from backend.services.command_values import validate_git_ref
 from backend.services.container import ServiceContainer
 from backend.services.git import RemoteGitOps, get_git_provider
 from backend.services.git.ops import get_repo_https_url
 from backend.services.http_client import get_http_client
 from backend.services.workspace.sandbox import RemoteSandbox
+from backend.services.workspace.worker_executor import remove_folder
 from backend.services.workspace.worktree import WorktreeManager, WorktreePaths
 from backend.worker.broadcaster import broadcaster
 from backend.worker.phases._helpers import (
@@ -84,7 +85,13 @@ async def run(
         await broadcaster.log(task_run.id, "Review complete", phase="finalization")
         return
 
-    # Cleanup workspace
+    await clean_up(task_run, session, phase_config)
+
+
+async def clean_up(
+    task_run: TaskRun, session: AsyncSession, phase_config: dict | None = None
+) -> None:
+    """Stop the sandbox and remove the folder of this run. Pushes and posts nothing."""
     await broadcaster.log(task_run.id, "Stopping sandbox containers (if any)", phase="finalization")
     ssh = await get_ssh_for_run(task_run, session)
     remote_sandbox = RemoteSandbox(ssh)
@@ -107,7 +114,7 @@ async def run(
         await broadcaster.log(
             task_run.id, f"Removing task workspace: {ws_path}", phase="finalization"
         )
-        await ssh.run_command(f"rm -rf {shlex.quote(ws_path)}", timeout=60)
+        await remove_folder(ssh, ws_path)
 
     await broadcaster.log(task_run.id, "Cleanup complete", phase="finalization")
 
@@ -158,6 +165,7 @@ async def _cleanup_worktree_if_any(task_run: TaskRun, ssh, phase_config: dict | 
 
 async def _push_to_pr_branch(task_run: TaskRun, pr_branch: str, session: AsyncSession) -> None:
     """Push fixes to the existing PR branch."""
+    validate_git_ref(pr_branch)
     await broadcaster.log(
         task_run.id,
         f"Pushing fixes to PR branch {pr_branch}",

@@ -23,7 +23,7 @@ Manage persistent AI agent sessions on workspace servers.
 ### List Sessions
 
 ```bash
-curl -s http://localhost:8000/api/sessions | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/sessions | python3 -c "
 import json, sys
 sessions = json.load(sys.stdin)
 if not sessions:
@@ -41,7 +41,7 @@ else:
 Send a message/command and capture the response:
 
 ```bash
-curl -s -X POST http://localhost:8000/api/sessions/<SESSION_ID>/send \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/sessions/<SESSION_ID>/send \
   -H "Content-Type: application/json" \
   -d '{"message": "<MESSAGE>"}' | python3 -c "
 import json, sys
@@ -55,7 +55,7 @@ print(r.get('output', 'No output captured'))
 Read current terminal output without sending anything:
 
 ```bash
-curl -s "http://localhost:8000/api/sessions/<SESSION_ID>/capture?lines=80" | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" "http://localhost:8000/api/sessions/<SESSION_ID>/capture?lines=80" | python3 -c "
 import json, sys
 r = json.load(sys.stdin)
 print(r.get('output', 'No output'))
@@ -65,7 +65,7 @@ print(r.get('output', 'No output'))
 ### Close Session
 
 ```bash
-curl -s -X DELETE http://localhost:8000/api/sessions/<SESSION_ID> | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X DELETE http://localhost:8000/api/sessions/<SESSION_ID> | python3 -c "
 import json, sys
 print(json.load(sys.stdin).get('detail', 'Done'))
 "
@@ -74,7 +74,7 @@ print(json.load(sys.stdin).get('detail', 'Done'))
 ### Create Session
 
 ```bash
-curl -s -X POST http://localhost:8000/api/sessions \
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/sessions \
   -H "Content-Type: application/json" \
   -d '{
     "workspace_server_id": <SERVER_ID>,

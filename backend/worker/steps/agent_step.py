@@ -36,8 +36,6 @@ def _adapter_kwargs(phase_config: dict[str, Any]) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "timeout": int(phase_config.get("timeout_seconds") or DEFAULT_TIMEOUT),
     }
-    if "cli_flags" in phase_config:
-        kwargs["cli_flags"] = phase_config["cli_flags"]
     if "environment_vars" in phase_config:
         kwargs["environment_vars"] = phase_config["environment_vars"]
     if "session_id" in params:
@@ -74,6 +72,10 @@ async def run_agent_step(
         project_id=task_run.project_id,
     )
     adapter = resolved.adapter
+    # The flags of the agent's settings page apply to every run; the step's own win.
+    agent_flags = resolved.agent_settings.cli_flags if resolved.agent_settings else None
+    if cli_flags := {**(agent_flags or {}), **(phase_config.get("cli_flags") or {})}:
+        kwargs["cli_flags"] = cli_flags
 
     # Resolve effective run-as: step ``params.run_as`` wins over project
     # override. When the adapter is a ``CLIAdapter`` we temporarily flip

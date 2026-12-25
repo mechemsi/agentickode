@@ -15,11 +15,18 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from backend.api._pr_webhook_helpers import (
+    parse_json_body,
+    read_checked_body,
+    read_verified_body,
+)
+from backend.config import settings
 from backend.database import get_db
 from backend.models import ProjectConfig, TaskRun
 from backend.repositories.project_config_repo import ProjectConfigRepository
 from backend.services.run_factory import create_task_run, resolve_workspace_path
 from backend.services.triggers import TriggerEvent, TriggerMatcher
+from backend.services.webhook_providers import check_gitlab, check_notion, check_plane
 
 logger = logging.getLogger("agentickode.webhooks")
 router = APIRouter(tags=["webhooks"])
@@ -59,7 +66,9 @@ async def plane_webhook(
     repo: ProjectConfigRepository = Depends(_get_repo),
 ):
     """Receive Plane issue events."""
-    body = await request.json()
+    body = await read_checked_body(
+        request, settings.plane_webhook_secret, "PLANE_WEBHOOK_SECRET", check_plane
+    )
     data = body.get("data", body)
     event = body.get("event", "")
 
@@ -120,7 +129,7 @@ async def github_webhook(
     repo: ProjectConfigRepository = Depends(_get_repo),
 ):
     """Receive GitHub issue events."""
-    body = await request.json()
+    body = await read_verified_body(request, settings.github_webhook_secret, "X-Hub-Signature-256")
     action = body.get("action", "")
     issue = body.get("issue", {})
 
@@ -182,7 +191,7 @@ async def gitea_issue_webhook(
     repo: ProjectConfigRepository = Depends(_get_repo),
 ):
     """Receive Gitea issue events."""
-    body = await request.json()
+    body = await read_verified_body(request, settings.gitea_webhook_secret, "X-Gitea-Signature")
     action = body.get("action", "")
     issue = body.get("issue", {})
 
@@ -242,7 +251,9 @@ async def gitlab_issue_webhook(
     repo: ProjectConfigRepository = Depends(_get_repo),
 ):
     """Receive GitLab issue events."""
-    body = await request.json()
+    body = await read_checked_body(
+        request, settings.gitlab_webhook_secret, "GITLAB_WEBHOOK_SECRET", check_gitlab
+    )
     if body.get("object_kind", "") != "issue":
         return {"status": "ignored", "reason": f"object_kind_{body.get('object_kind', '')}"}
 
@@ -346,12 +357,14 @@ async def notion_webhook(
     Handles Notion's initial subscription verification by echoing the
     ``verification_token`` field when it is present.
     """
-    body = await request.json()
-
-    # Notion subscription verification handshake.
-    verification_token = body.get("verification_token")
-    if verification_token and "event" not in body and "page" not in body:
-        return {"verification_token": verification_token}
+    # The handshake comes before a secret can exist and only echoes its own value.
+    if not settings.notion_webhook_secret:
+        handshake = parse_json_body(await request.body()).get("verification_token")
+        if handshake:
+            return {"verification_token": handshake}
+    body = await read_checked_body(
+        request, settings.notion_webhook_secret, "NOTION_WEBHOOK_SECRET", check_notion
+    )
 
     # Support both top-level ``page`` payloads and the event wrapper used by
     # Notion's webhook deliveries (``{"type": "...", "page": {...}}``).

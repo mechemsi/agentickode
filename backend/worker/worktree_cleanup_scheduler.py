@@ -33,8 +33,8 @@ from pathlib import PurePosixPath
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from backend.models import TaskRun, WorkspaceServer
-from backend.services.workspace.command_executor import executor_for_server
+from backend.models import ProjectConfig, TaskRun, WorkspaceServer
+from backend.services.workspace.worker_executor import worker_executor
 from backend.services.workspace.worktree import WorktreeManager, WorktreePaths
 
 logger = logging.getLogger("agentickode.worktree_cleanup_scheduler")
@@ -106,9 +106,8 @@ class WorktreeCleanupScheduler:
         if not roots:
             return
 
-        executor = executor_for_server(server)
-        manager = WorktreeManager(executor)
-        for root in roots:
+        for root, user_override in roots.items():
+            manager = WorktreeManager(worker_executor(server, user_override))
             try:
                 worktree_dirs = await manager.list(root)
             except ValueError:
@@ -120,31 +119,36 @@ class WorktreeCleanupScheduler:
                 await self._maybe_remove(session, manager, root, wt_dir, cutoff_ts)
 
     @staticmethod
-    async def _project_roots_for_server(session: AsyncSession, server_id: int) -> list[str]:
-        """Distinct base_clone_path values from runs that used the worktree strategy.
+    async def _project_roots_for_server(
+        session: AsyncSession, server_id: int
+    ) -> dict[str, str | None]:
+        """Distinct base_clone_path values from runs that used the worktree strategy,
+        each with the worker user of its project, if the project has its own.
 
         Falls back to scanning ``workspace_path`` ancestors when a run's
         workspace_result doesn't carry the base-clone hint (older runs).
         """
         result = await session.execute(
-            select(TaskRun.workspace_result, TaskRun.workspace_path).where(
-                TaskRun.workspace_server_id == server_id
+            select(
+                TaskRun.workspace_result, TaskRun.workspace_path, ProjectConfig.worker_user_override
             )
+            .outerjoin(ProjectConfig, ProjectConfig.project_id == TaskRun.project_id)
+            .where(TaskRun.workspace_server_id == server_id)
         )
-        roots: set[str] = set()
-        for ws_result, ws_path in result.all():
+        roots: dict[str, str | None] = {}
+        for ws_result, ws_path, user_override in result.all():
             if isinstance(ws_result, dict):
                 base = ws_result.get("base_clone_path")
                 if isinstance(base, str) and base.startswith("/"):
-                    roots.add(base.rstrip("/"))
+                    roots[base.rstrip("/")] = user_override
                     continue
             # Heuristic fallback: derive the root from a worktree-style
             # workspace_path like ``/foo/.worktrees/run-7-100`` → ``/foo``.
             if isinstance(ws_path, str) and "/.worktrees/" in ws_path:
                 base = ws_path.split("/.worktrees/", 1)[0]
                 if base.startswith("/"):
-                    roots.add(base)
-        return sorted(roots)
+                    roots[base] = user_override
+        return roots
 
     async def _maybe_remove(
         self,

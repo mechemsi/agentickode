@@ -6,6 +6,7 @@
 
 import asyncio
 import logging
+import shlex
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -24,7 +25,7 @@ from backend.schemas.server_groups import (
 )
 from backend.services.encryption import decrypt_value, encrypt_value
 from backend.services.git import GitAccessService
-from backend.services.workspace.command_executor import executor_for_server
+from backend.services.workspace.command_executor import CommandExecutor, executor_for_server
 
 logger = logging.getLogger("agentickode.server_groups")
 
@@ -179,8 +180,7 @@ async def deploy_group_token(
     for server in group.servers:
         try:
             ssh = executor_for_server(server)
-            cmd = _build_git_credential_cmd(provider, token, server.worker_user)
-            _stdout, stderr, rc = await ssh.run_command(cmd, timeout=30)
+            stderr, rc = await _store_git_credential(ssh, provider, token, server.worker_user)
             results.append(
                 {
                     "server_id": server.id,
@@ -218,6 +218,7 @@ async def deploy_group_ssh_key(
         raise HTTPException(500, "Failed to generate or read SSH key on source server")
 
     public_key = key_info.public_key
+    quoted_key = shlex.quote(public_key)
     results = [{"server_id": source.id, "name": source.name, "success": True, "error": None}]
 
     async def _deploy_to(server: WorkspaceServer) -> dict:
@@ -225,20 +226,14 @@ async def deploy_group_ssh_key(
             ssh = executor_for_server(server)
             cmd = (
                 f"mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
-                f"grep -qF '{public_key}' ~/.ssh/authorized_keys 2>/dev/null || "
-                f"echo '{public_key}' >> ~/.ssh/authorized_keys && "
+                f"grep -qF -- {quoted_key} ~/.ssh/authorized_keys 2>/dev/null || "
+                f"echo {quoted_key} >> ~/.ssh/authorized_keys && "
                 f"chmod 600 ~/.ssh/authorized_keys"
             )
             _, stderr, rc = await ssh.run_command(cmd, timeout=15)
             if server.worker_user:
-                worker_cmd = (
-                    f'runuser -l {server.worker_user} -c "'
-                    f"mkdir -p ~/.ssh && chmod 700 ~/.ssh && "
-                    f"grep -qF '{public_key}' ~/.ssh/authorized_keys 2>/dev/null || "
-                    f"echo '{public_key}' >> ~/.ssh/authorized_keys && "
-                    f'chmod 600 ~/.ssh/authorized_keys"'
-                )
-                await ssh.run_command(worker_cmd, timeout=15)
+                user = shlex.quote(server.worker_user)
+                await ssh.run_command(f"runuser -l {user} -c {shlex.quote(cmd)}", timeout=15)
             return {
                 "server_id": server.id,
                 "name": server.name,
@@ -303,32 +298,27 @@ async def remove_server_from_group(
     return {"status": "ok"}
 
 
-def _build_git_credential_cmd(provider: str, token: str, worker_user: str | None) -> str:
-    """Build shell command to configure git credential store with the token."""
+async def _store_git_credential(
+    ssh: CommandExecutor, provider: str, token: str, worker_user: str | None
+) -> tuple[str, int]:
+    """Add the token to the git credential store of the SSH user and the worker user.
+
+    The token goes over stdin: other users of the server can read command lines.
+    """
     host_map = {
         "github": "github.com",
         "gitea": "",  # user must configure
         "gitlab": "gitlab.com",
         "bitbucket": "bitbucket.org",
     }
-    host = host_map.get(provider, provider)
-    if not host:
-        host = provider
-
-    credential_line = f"https://oauth2:{token}@{host}"
-    cmds = [
-        "git config --global credential.helper store",
-        f"echo '{credential_line}' >> ~/.git-credentials",
-        "chmod 600 ~/.git-credentials",
-    ]
-    base = " && ".join(cmds)
-    if worker_user:
-        worker_cmds = " && ".join(
-            [
-                f"runuser -l {worker_user} -c 'git config --global credential.helper store'",
-                f"runuser -l {worker_user} -c \"echo '{credential_line}' >> ~/.git-credentials\"",
-                f"runuser -l {worker_user} -c 'chmod 600 ~/.git-credentials'",
-            ]
-        )
-        return f"{base} && {worker_cmds}"
-    return base
+    host = host_map.get(provider) or provider
+    credential_line = f"https://oauth2:{token}@{host}\n"
+    cmd = (
+        "git config --global credential.helper store && umask 077 && "
+        "touch ~/.git-credentials && chmod 600 ~/.git-credentials && cat >> ~/.git-credentials"
+    )
+    _, stderr, rc = await ssh.run_command(cmd, timeout=30, stdin=credential_line)
+    if rc == 0 and worker_user:
+        as_worker = f"runuser -l {shlex.quote(worker_user)} -c {shlex.quote(cmd)}"
+        _, stderr, rc = await ssh.run_command(as_worker, timeout=30, stdin=credential_line)
+    return stderr, rc

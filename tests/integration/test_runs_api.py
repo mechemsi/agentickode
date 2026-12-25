@@ -6,6 +6,8 @@
 
 import pytest
 
+from tests.plane_webhook import post_plane_webhook
+
 
 @pytest.fixture()
 async def seeded_project(client):
@@ -119,7 +121,7 @@ class TestWebhookToRunFlow:
                 "state_detail": {"group": "backlog"},
             },
         }
-        resp = await client.post("/api/webhooks/plane", json=payload)
+        resp = await post_plane_webhook(client, payload)
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "accepted"
@@ -147,7 +149,7 @@ class TestWebhookToRunFlow:
                 "labels": [{"name": "bug"}],
             },
         }
-        resp = await client.post("/api/webhooks/plane", json=payload)
+        resp = await post_plane_webhook(client, payload)
         assert resp.status_code == 200
         assert resp.json()["status"] == "ignored"
 
@@ -194,7 +196,7 @@ class TestRunLifecycle:
                 "labels": [{"name": "ai-task"}],
             },
         }
-        resp = await client.post("/api/webhooks/plane", json=payload)
+        resp = await post_plane_webhook(client, payload)
         return resp.json()["run_id"]
 
     async def test_cancel_pending_run(self, client, seeded_project):

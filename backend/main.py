@@ -19,6 +19,7 @@ from backend.api import (
     agents,
     analytics,
     app_settings,
+    auth,
     automation_rules,
     backup,
     chat,
@@ -51,6 +52,7 @@ from backend.api import (
     ws,
     ws_office,
 )
+from backend.api.auth_gate import AuthGate
 from backend.api.servers import (
     agent_management_router,
     docker_management_router,
@@ -65,14 +67,22 @@ from backend.api.servers import (
     ws_discovery_router,
     ws_ops_router,
 )
+from backend.config import settings
 from backend.database import engine as db_engine
 from backend.mcp.server import get_mcp_app
+from backend.repositories.auth_repo import AuthRepository
 from backend.seed import seed_all
+from backend.services.auth.admin_password import ensure_admin_password
+from backend.services.auth.internal_token import internal_token
+from backend.services.auth.process_env import drop_secrets
 from backend.services.http_client import close_http_client
+from backend.services.local_tmux import tmux_exists
 from backend.services.notifications.dispatcher import NotificationDispatcher
 from backend.services.queue_service import queue_service
 from backend.services.rules_dispatcher import RulesDispatcher
 from backend.services.task_management.status_sync import StatusSyncer
+from backend.services.webhook_settings_check import warn_about_unsigned_webhooks
+from backend.services.workspace.worker_password import encrypt_stored_passwords
 from backend.worker.engine import WorkerEngine
 from backend.worker.issue_poller_scheduler import IssuePollerScheduler
 from backend.worker.platform_cron_scheduler import PlatformCronScheduler
@@ -329,26 +339,22 @@ async def _cleanup_orphaned_sessions() -> None:
 
     async with async_session() as db:
         result = await db.execute(
-            text("SELECT id, tmux_name FROM local_terminal_sessions WHERE status = 'active'")
+            text(
+                "SELECT id, tmux_name, run_as_user FROM local_terminal_sessions "
+                "WHERE status = 'active'"
+            )
         )
         rows = result.fetchall()
-        if not rows:
-            return
-
         for row in rows:
-            proc = await asyncio.create_subprocess_shell(
-                f"tmux has-session -t {row.tmux_name} 2>/dev/null",
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            await proc.wait()
-            if proc.returncode != 0:
+            if not await tmux_exists(row.tmux_name, row.run_as_user):
                 await db.execute(
                     text("DELETE FROM local_terminal_sessions WHERE id = :id"),
                     {"id": row.id},
                 )
         await db.commit()
-        logger.info("Cleaned up orphaned local terminal sessions")
+        await AuthRepository(db).delete_orphaned_terminal_tokens()
+        if rows:
+            logger.info("Cleaned up orphaned local terminal sessions")
 
 
 @asynccontextmanager
@@ -358,12 +364,17 @@ async def lifespan(app: FastAPI):
         format="%(asctime)s %(levelname)-8s %(name)s  %(message)s",
     )
     logger.info("Starting agentickode backend")
+    internal_token()  # takes it out of the environment before any child process starts
+    drop_secrets()
+    warn_about_unsigned_webhooks(settings)
     await _run_migrations()
     await queue_service.connect()
     from backend.database import async_session
 
     async with async_session() as db:
         await seed_all(db)
+        await ensure_admin_password(db, settings)
+        await encrypt_stored_passwords(db)
 
     # Mark orphaned local terminal sessions as closed (tmux died on restart)
     await _cleanup_orphaned_sessions()
@@ -412,15 +423,19 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="AgenticKode", version="1.0.0", lifespan=lifespan)
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+app.add_middleware(AuthGate)
+# Added last, so it runs first: it answers preflight requests, which carry no login.
+if settings.cors_origin_list:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origin_list,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 # Mount routers
+app.include_router(auth.router, prefix="/api")
 app.include_router(webhooks.router, prefix="/api")
 app.include_router(webhooks_pr.router, prefix="/api")
 app.include_router(sse.router, prefix="/api")
