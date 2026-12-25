@@ -107,6 +107,9 @@ jobs:
 
       - name: Tests with coverage
         run: pytest tests/ -v --cov=backend --cov-report=term-missing --cov-report=xml
+        env:
+          # tests/upgrade creates its own database on this server
+          DATABASE_URL: postgresql+asyncpg://agentickode:agentickode@localhost:5432/agentickode
 
       - name: Upload coverage artifact
         if: always()
