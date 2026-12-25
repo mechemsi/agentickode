@@ -2,10 +2,13 @@
 // Licensed under AGPLv3. See LICENSE file.
 // Commercial licensing: info@mechemsi.com
 
-import { render, screen, fireEvent } from "@testing-library/react";
-import { describe, it, expect, vi } from "vitest";
+import { act, render, screen, fireEvent } from "@testing-library/react";
+import { beforeEach, describe, it, expect, vi } from "vitest";
+import { testConnection } from "../api";
 import ProjectForm from "../components/shared/ProjectForm";
 import type { WorkspaceServer } from "../types";
+
+vi.mock("../api", () => ({ parseGitUrl: vi.fn(), testConnection: vi.fn() }));
 
 const mockServers: WorkspaceServer[] = [
   {
@@ -288,5 +291,73 @@ describe("ProjectForm", () => {
     fireEvent.click(screen.getByText("Save"));
     expect(await screen.findByText("Saving…")).toBeInTheDocument();
     resolve();
+  });
+});
+
+describe("ProjectForm Test Connection", () => {
+  // Braces: vitest would call a returned mock as cleanup after each test.
+  beforeEach(() => {
+    vi.mocked(testConnection).mockReset();
+  });
+
+  const openAndTest = (gitUrl: string) => {
+    render(<ProjectForm onSubmit={vi.fn()} onCancel={vi.fn()} servers={mockServers} />);
+    fireEvent.change(screen.getByPlaceholderText("https://github.com/owner/repo"), {
+      target: { value: gitUrl },
+    });
+    fireEvent.click(screen.getByTestId("toggle-advanced"));
+    fireEvent.click(screen.getByLabelText(/coding-01/));
+    fireEvent.click(screen.getByText("Test Connection"));
+  };
+
+  it.each(["", "https://github.com/owner/repo"])(
+    "says not tested, without an error, for the example value %j",
+    (gitUrl) => {
+      openAndTest(gitUrl);
+
+      const status = screen.getByText("Not tested: enter your repository URL first");
+      expect(status).not.toHaveClass("text-red-400");
+      expect(testConnection).not.toHaveBeenCalled();
+    },
+  );
+
+  it("tests the entered URL and shows a real failure as an error", async () => {
+    vi.mocked(testConnection).mockResolvedValue({ success: false, error: "Permission denied" });
+    openAndTest("https://git.example.com/acme/shop");
+
+    expect(await screen.findByText("Permission denied")).toHaveClass("text-red-400");
+    expect(testConnection).toHaveBeenCalledWith(1, "https://git.example.com/acme/shop");
+  });
+
+  it.each(["answers", "fails"])(
+    "keeps the not tested message when an earlier test %s late",
+    async (outcome) => {
+      let finish: () => void = () => undefined;
+      vi.mocked(testConnection).mockImplementation(
+        () =>
+          new Promise((resolve, reject) => {
+            finish = () => {
+              if (outcome === "fails") reject(new Error("Network down"));
+              else resolve({ success: false, error: "Permission denied" });
+            };
+          }),
+      );
+      openAndTest("https://git.example.com/acme/shop");
+      fireEvent.change(screen.getByPlaceholderText("https://github.com/owner/repo"), {
+        target: { value: "" },
+      });
+      fireEvent.click(screen.getByText("Test Connection"));
+
+      await act(async () => finish());
+
+      expect(screen.getByText("Not tested: enter your repository URL first")).toBeInTheDocument();
+    },
+  );
+
+  it("is not offered when editing, where the git URL is not known", () => {
+    render(
+      <ProjectForm initial={editInitial} onSubmit={vi.fn()} onCancel={vi.fn()} servers={mockServers} />,
+    );
+    expect(screen.queryByText("Test Connection")).not.toBeInTheDocument();
   });
 });
