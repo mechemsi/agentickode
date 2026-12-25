@@ -57,6 +57,27 @@ def test_rejects_one_file_that_differs(repo: Path, capsys: pytest.CaptureFixture
     assert f"{name}: 1.3.0" in capsys.readouterr().out
 
 
+@pytest.mark.parametrize(
+    ("lock", "label"),
+    [
+        ({"version": "1.3.0", "packages": {"": {"version": "1.2.0"}}}, "package-lock.json"),
+        (
+            {"version": "1.2.0", "packages": {"": {"version": "1.3.0"}}},
+            "package-lock.json (root package)",
+        ),
+    ],
+)
+def test_checks_both_version_fields_of_the_lockfile(
+    repo: Path, capsys: pytest.CaptureFixture[str], lock: dict, label: str
+):
+    (repo / "frontend/package-lock.json").write_text(json.dumps(lock))
+
+    assert main([], repo) == 1
+    output = capsys.readouterr().out
+    assert f"{label}: 1.3.0" in output
+    assert output.count("1.3.0") == 1
+
+
 @pytest.mark.parametrize("tag", ["v1.3.0", "1.2.0", "v1.2", "v1.2.0-rc1", "v1.2.0\n"])
 def test_rejects_a_tag_that_is_not_this_version(repo: Path, tag: str):
     assert main(["--tag", tag], repo) == 1
@@ -86,3 +107,25 @@ def test_notes_hold_only_the_section_of_this_version(repo: Path):
 
     assert main(["--tag", "v1.2.0", "--notes", str(notes)], repo) == 0
     assert notes.read_text() == "### Added\n\n- The new thing\n"
+
+
+SKIPPED = "Never tagged or published on its own; ships as part of 1.2.0."
+
+
+def test_rejects_a_tag_for_a_version_that_is_never_published(repo: Path):
+    replace_in(repo / "CHANGELOG.md", "### Added", f"{SKIPPED}\n\n### Added")
+
+    assert main([], repo) == 0
+    assert main(["--tag", "v1.2.0"], repo) == 1
+
+
+def test_notes_include_the_skipped_versions_right_below(repo: Path):
+    skipped = f"## [1.1.5] - 2026-01-15\n\n{SKIPPED}\n\n- The skipped thing\n\n## [1.1.0]"
+    replace_in(repo / "CHANGELOG.md", "## [1.1.0]", skipped)
+    notes = repo / "notes.md"
+
+    assert main(["--tag", "v1.2.0", "--notes", str(notes)], repo) == 0
+    assert notes.read_text() == (
+        "### Added\n\n- The new thing\n\n"
+        f"## Also new, from 1.1.5\n\n{SKIPPED}\n\n- The skipped thing\n"
+    )

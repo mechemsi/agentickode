@@ -7,8 +7,10 @@ Usage: python scripts/check_versions.py [--tag v1.2.3] [--notes FILE]
 
 Without --tag: pyproject.toml, frontend/package.json, frontend/package-lock.json
 and the newest numbered CHANGELOG.md section must agree (run on every PR).
-With --tag: they must also equal the tag, and nothing may be left under
-"Unreleased". --notes writes that changelog section to FILE as release notes.
+With --tag: they must also equal the tag, nothing may be left under
+"Unreleased", and the section may not say the version was never published.
+--notes writes that changelog section to FILE as release notes, followed by the
+never published versions right below it, because they ship with this one.
 
 Standard library only, so CI needs no install step.
 """
@@ -23,6 +25,7 @@ from pathlib import Path
 SECTION_HEADING = re.compile(r"^## \[(?P<name>[^\]]+)\].*$", re.MULTILINE)
 RELEASE_TAG = re.compile(r"v(\d+\.\d+\.\d+)")
 CHANGELOG = "CHANGELOG.md"
+NEVER_PUBLISHED = "Never tagged or published on its own"
 
 
 class VersionError(Exception):
@@ -37,6 +40,16 @@ def changelog_sections(text: str) -> list[tuple[str, str]]:
         (heading["name"], text[heading.end() : end].strip())
         for heading, end in zip(headings, ends, strict=True)
     ]
+
+
+def notes_with_skipped(released: list[tuple[str, str]]) -> str:
+    """Return the newest section, plus the never published ones right below it."""
+    (_, notes), *older = released
+    for name, body in older:
+        if not body.startswith(NEVER_PUBLISHED):
+            break
+        notes += f"\n\n## Also new, from {name}\n\n{body}"
+    return notes
 
 
 def stated_versions(root: Path, newest_section: str) -> dict[str, str]:
@@ -70,13 +83,15 @@ def check(root: Path, tag: str | None = None) -> tuple[str, str]:
         expected = match[1]
         if any(body for name, body in sections if name.lower() == "unreleased"):
             raise VersionError(f"{CHANGELOG} still has entries under 'Unreleased'")
+        if notes.startswith(NEVER_PUBLISHED):
+            raise VersionError(f"{CHANGELOG} says {newest} is never published on its own")
 
     if any(version != expected for version in versions.values()):
         found = "\n".join(f"  {name}: {version}" for name, version in versions.items())
         raise VersionError(f"expected {expected} everywhere, found:\n{found}")
     if not notes:
         raise VersionError(f"the {CHANGELOG} section for {newest} is empty")
-    return newest, notes
+    return newest, notes_with_skipped(released)
 
 
 def main(argv: list[str] | None = None, root: Path | None = None) -> int:

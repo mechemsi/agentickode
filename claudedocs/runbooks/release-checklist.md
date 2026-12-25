@@ -23,6 +23,7 @@ docker compose -f docker-compose.dev.yml exec frontend npm test
 - Set the new version in `pyproject.toml`, `frontend/package.json` and the two version fields
   at the top of `frontend/package-lock.json`.
 - Add a `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`. Its text becomes the release notes.
+  Sections right below it that start with "Never tagged or published on its own" are added to them.
 - Add an entry to `docs/IMPLEMENTATION_LOG.md`.
 
 The `Version Check` job in CI fails while these files disagree. To run it yourself:
@@ -31,10 +32,16 @@ docker run --rm -v "$PWD:/repo:ro" python:3.12-slim python /repo/scripts/check_v
 ```
 
 ### 3. Tag the merge commit
-Merge the PR, wait for CI on `main`, then tag what is on GitHub, not a local branch:
+Once per repository: a tag ruleset (Settings, Rules, Rulesets) lets only release maintainers create,
+move or delete `v*` tags. The workflow of a tag comes from the tagged commit, so its check that
+the commit is on `main` is a safety net, not a lock.
+
+Merge the PR and tag exactly the commit it became, also when `main` has moved on since:
 ```bash
+sha=$(gh pr view PR_NUMBER --json mergeCommit --jq .mergeCommit.oid)
+gh run list --workflow CI --commit "$sha"   # wait until it says "completed success"
 git fetch origin main
-git tag -a vX.Y.Z origin/main -m vX.Y.Z
+git tag -a vX.Y.Z "$sha" -m vX.Y.Z
 git push origin vX.Y.Z
 ```
 
@@ -47,5 +54,5 @@ from the changelog section. It publishes no image or package.
 | Problem | Fix |
 |---------|-----|
 | `Release` says the versions differ | No release was created. Delete the tag (`git push origin :vX.Y.Z`, `git tag -d vX.Y.Z`), fix it in a PR, tag again |
-| No `Release` run after pushing the tag | The tagged commit has no `release.yml`: it was an old or local commit. Delete the tag and tag `origin/main` |
+| No `Release` run after pushing the tag | The tagged commit has no `release.yml`: it was an old or local commit. Delete the tag and tag the merge commit (step 3) |
 | License header missing | Run CI check, add headers to flagged files |
