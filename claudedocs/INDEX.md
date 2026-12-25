@@ -69,6 +69,7 @@ Quick reference for all project documentation. Claude reads this first to find r
 
 | Doc | Summary |
 |-----|---------|
+| [Upgrading from 0.5.2 (`docs/upgrading.md`)](../docs/upgrading.md) | For people who run AgenticKode: what is gone, backup, upgrade steps, going back |
 | [Database Migration](runbooks/database-migration.md) | How to create, test, and deploy Alembic migrations in Docker |
 | [Release Checklist](runbooks/release-checklist.md) | Steps for tagging, building, and shipping a release |
 | [Platform host execution](runbooks/platform-host-execution.md) | Enable `PLATFORM_USER` (run-as) and `PLATFORM_SSH_HOST` (SSH-to-host) for the platform server |
