@@ -2,8 +2,8 @@
 // Licensed under AGPLv3. See LICENSE file.
 // Commercial licensing: info@mechemsi.com
 
-import { useState } from "react";
-import { CheckCircle, ChevronDown, ChevronRight, GitBranch, Globe, Key, Link, Server, Tag, XCircle, Zap } from "lucide-react";
+import { useRef, useState } from "react";
+import { CheckCircle, ChevronDown, ChevronRight, GitBranch, Globe, Info, Key, Link, Server, Tag, XCircle, Zap } from "lucide-react";
 import { parseGitUrl, testConnection } from "../../api";
 import type { GitUrlParseResponse, ProjectConfig, WorkspaceServer } from "../../types";
 
@@ -18,6 +18,8 @@ const TASK_SOURCES = [
   { value: "notion", label: "Notion" },
 ];
 
+const EXAMPLE_GIT_URL = "https://github.com/owner/repo";
+
 const POLL_CAPABLE_SOURCES = new Set(["github", "gitea", "gitlab", "plane", "notion"]);
 const GIT_PROVIDERS = [
   { value: "github", label: "GitHub" },
@@ -30,7 +32,8 @@ function defaultTaskSource(p: string) {
   return ["github", "gitea", "gitlab"].includes(p) ? p : "plain";
 }
 
-type Status = { ok: boolean; msg: string };
+/** `ok: null` is neutral: nothing was tried, so nothing failed. */
+type Status = { ok: boolean | null; msg: string };
 type NotionFields = {
   notion_api_key: string;
   notion_database_id: string;
@@ -66,6 +69,9 @@ function Field({ label, icon: Icon, children }: { label: string; icon?: React.El
 }
 
 function StatusLine({ s }: { s: Status }) {
+  if (s.ok === null) {
+    return <span className="text-xs flex items-center gap-1 text-gray-400"><Info className="w-3 h-3" />{s.msg}</span>;
+  }
   return (
     <span className={`text-xs flex items-center gap-1 ${s.ok ? "text-green-400" : "text-red-400"}`}>
       {s.ok ? <CheckCircle className="w-3 h-3" /> : <XCircle className="w-3 h-3" />}{s.msg}
@@ -90,7 +96,7 @@ function UrlSection({ gitUrl, setGitUrl, onParsed, workspaceServerId }: { gitUrl
     <div className="col-span-1 sm:col-span-2 flex flex-col gap-2">
       <span className="text-xs text-gray-400 inline-flex items-center gap-1"><Link className="w-3 h-3" />Git Repository URL</span>
       <div className="flex gap-2">
-        <input className={CLS} placeholder="https://github.com/owner/repo" value={gitUrl} onChange={(e) => setGitUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && parse()} />
+        <input className={CLS} placeholder={EXAMPLE_GIT_URL} value={gitUrl} onChange={(e) => setGitUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && parse()} />
         <button onClick={parse} disabled={loading} className="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-sm whitespace-nowrap focus:outline-hidden focus:ring-2 focus:ring-indigo-500/40">
           {loading ? "Parsing…" : "Parse"}
         </button>
@@ -106,6 +112,7 @@ export default function ProjectForm({ initial, onSubmit, onCancel, servers = [] 
   const [parsed, setParsed] = useState(false);
   const [providerHost, setProviderHost] = useState("");
   const [connStatus, setConnStatus] = useState<Status | null>(null);
+  const testAttempt = useRef(0);
   const [saveErr, setSaveErr] = useState("");
   const [saving, setSaving] = useState(false);
   // Create mode opens minimal (URL + name); editing shows everything up front.
@@ -146,14 +153,18 @@ export default function ProjectForm({ initial, onSubmit, onCancel, servers = [] 
   };
 
   const handleTestConn = async () => {
+    // Every click counts, also one that tests nothing: a late answer to an older click is dropped.
+    const attempt = ++testAttempt.current;
+    const showResult = (s: Status) => { if (attempt === testAttempt.current) setConnStatus(s); };
+    const url = gitUrl.trim();
+    if (!url || url === EXAMPLE_GIT_URL) { setConnStatus({ ok: null, msg: "Not tested: enter your repository URL first" }); return; }
     const firstServer = form.workspace_server_ids[0] ?? null;
     if (!firstServer) { setConnStatus({ ok: false, msg: "Select a workspace server first" }); return; }
     setConnStatus(null);
     try {
-      const url = isEdit ? `https://placeholder/${form.repo_owner}/${form.repo_name}` : gitUrl;
       const r = await testConnection(firstServer, url);
-      setConnStatus(r.success ? { ok: true, msg: "SSH connection OK" } : { ok: false, msg: r.error ?? "Connection failed" });
-    } catch (e) { setConnStatus({ ok: false, msg: e instanceof Error ? e.message : "Connection failed" }); }
+      showResult(r.success ? { ok: true, msg: "Repository reachable from the server" } : { ok: false, msg: r.error ?? "Connection failed" });
+    } catch (e) { showResult({ ok: false, msg: e instanceof Error ? e.message : "Connection failed" }); }
   };
 
   const handleSave = async () => {
@@ -221,11 +232,14 @@ export default function ProjectForm({ initial, onSubmit, onCancel, servers = [] 
         {servers.length === 0 && (
           <p className="text-xs text-gray-600 italic">No workspace servers configured.</p>
         )}
-        <div className="flex gap-2 mt-1">
-          <button onClick={handleTestConn} title="Test SSH connection to first selected server" className="px-2 py-1.5 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded-lg text-sm focus:outline-hidden focus:ring-2 focus:ring-blue-500/40 inline-flex items-center gap-1">
-            <Zap className="w-4 h-4" />Test Connection
-          </button>
-        </div>
+        {/* A saved project does not keep its git URL, so there is nothing to test when editing. */}
+        {!isEdit && (
+          <div className="flex gap-2 mt-1">
+            <button onClick={handleTestConn} title="Test repository access from the first selected server" className="px-2 py-1.5 bg-gray-700 hover:bg-gray-600 text-gray-300 rounded-lg text-sm focus:outline-hidden focus:ring-2 focus:ring-blue-500/40 inline-flex items-center gap-1">
+              <Zap className="w-4 h-4" />Test Connection
+            </button>
+          </div>
+        )}
         {connStatus && <StatusLine s={connStatus} />}
       </div>
 
