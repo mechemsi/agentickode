@@ -74,8 +74,6 @@ jobs:
       contents: write # the signatures
       pull-requests: read # the authors of the commits
       actions: write # run the check again
-    # One at a time: each one rewrites the same file.
-    concurrency: cla-signatures
     steps:
       - name: Store the signature and check again
         uses: actions/github-script@v7
@@ -96,11 +94,15 @@ jobs:
               core.notice('Only authors of this pull request can sign here.');
               return;
             }
-            const { data: file } = await github.rest.repos.getContent({
-              ...context.repo, path, ref: branch,
-            });
-            const content = JSON.parse(Buffer.from(file.content, 'base64').toString());
-            if (!content.signedContributors.some((signature) => signature.id === comment.user.id)) {
+            const pause = (seconds) => new Promise((done) => setTimeout(done, seconds * 1000));
+            const addSignature = async () => {
+              const { data: file } = await github.rest.repos.getContent({
+                ...context.repo, path, ref: branch,
+              });
+              const content = JSON.parse(Buffer.from(file.content, 'base64').toString());
+              if (content.signedContributors.some((signature) => signature.id === comment.user.id)) {
+                return;
+              }
               content.signedContributors.push({
                 name: comment.user.login,
                 id: comment.user.id,
@@ -114,12 +116,41 @@ jobs:
                 message: `${comment.user.login} signed the CLA in #${pull_number}`,
                 content: Buffer.from(`${JSON.stringify(content, null, 2)}\n`).toString('base64'),
               });
+            };
+            for (let attempt = 1; ; attempt++) {
+              try {
+                await addSignature();
+                break;
+              } catch (error) {
+                // 409: someone else signed since we read the file.
+                if (error.status !== 409 || attempt === 10) throw error;
+                await pause(1 + Math.random() * 4);
+              }
             }
+
+            // Every failed check of this commit runs again: pull requests can share a commit. One that
+            // is still running may have read the file before this signature, so wait for its result.
             const { data: pull } = await github.rest.pulls.get({ ...context.repo, pull_number });
-            const { data: runs } = await github.rest.actions.listWorkflowRuns({
-              ...context.repo, workflow_id: 'cla.yml', event: 'pull_request', head_sha: pull.head.sha,
-            });
-            const [last] = runs.workflow_runs;
-            if (last?.conclusion === 'failure') {
-              await github.rest.actions.reRunWorkflow({ ...context.repo, run_id: last.id });
+            const startedAgain = new Set();
+            for (let attempt = 1; attempt <= 30; attempt++) {
+              const { data } = await github.rest.actions.listWorkflowRuns({
+                ...context.repo, workflow_id: 'cla.yml', event: 'pull_request',
+                head_sha: pull.head.sha, per_page: 100,
+              });
+              const open = data.workflow_runs.filter(
+                (run) => !startedAgain.has(run.id) &&
+                  (run.status !== 'completed' || run.conclusion === 'failure'),
+              );
+              if (!open.length) return;
+              for (const run of open.filter(({ status }) => status === 'completed')) {
+                try {
+                  await github.rest.actions.reRunWorkflow({ ...context.repo, run_id: run.id });
+                  startedAgain.add(run.id);
+                } catch (error) {
+                  // 403: another signature just started it. Look at its result in the next round.
+                  if (error.status !== 403) throw error;
+                }
+              }
+              await pause(10);
             }
+            core.setFailed('The signature is stored, but the check could not be run again. Run it by hand.');
