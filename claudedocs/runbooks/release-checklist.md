@@ -19,28 +19,33 @@ docker compose -f docker-compose.dev.yml exec frontend npm run lint
 docker compose -f docker-compose.dev.yml exec frontend npm test
 ```
 
-### 2. Bump version
-Update `frontend/package.json` version field.
+### 2. Open the release PR
+- Set the new version in `pyproject.toml`, `frontend/package.json` and the two version fields
+  at the top of `frontend/package-lock.json`.
+- Add a `## [X.Y.Z] - YYYY-MM-DD` section to `CHANGELOG.md`. Its text becomes the release notes.
+- Add an entry to `docs/IMPLEMENTATION_LOG.md`.
 
-### 3. Update IMPLEMENTATION_LOG.md
-Add entry to `docs/IMPLEMENTATION_LOG.md` with date, version, summary, files changed, tests.
-
-### 4. Commit and tag
+The `Version Check` job in CI fails while these files disagree. To run it yourself:
 ```bash
-git add -A
-git commit -m "chore: bump version to vX.Y.Z"
-git tag vX.Y.Z
-git push origin main --tags
+docker run --rm -v "$PWD:/repo:ro" python:3.12-slim python /repo/scripts/check_versions.py --tag vX.Y.Z
 ```
 
-### 5. Verify
-- Check GitHub Actions CI passes
-- Verify the release tag appears on GitHub
+### 3. Tag the merge commit
+Merge the PR, wait for CI on `main`, then tag what is on GitHub, not a local branch:
+```bash
+git fetch origin main
+git tag -a vX.Y.Z origin/main -m vX.Y.Z
+git push origin vX.Y.Z
+```
+
+### 4. Verify
+The `Release` workflow checks the tag against the files and creates the GitHub Release
+from the changelog section. It publishes no image or package.
 
 ## Common Issues
 
 | Problem | Fix |
 |---------|-----|
-| CI fails after tag | Fix the issue, delete the tag, re-tag after fix |
-| Forgot to bump version | Amend the commit and re-tag |
+| `Release` says the versions differ | No release was created. Delete the tag (`git push origin :vX.Y.Z`, `git tag -d vX.Y.Z`), fix it in a PR, tag again |
+| No `Release` run after pushing the tag | The tagged commit has no `release.yml`: it was an old or local commit. Delete the tag and tag `origin/main` |
 | License header missing | Run CI check, add headers to flagged files |

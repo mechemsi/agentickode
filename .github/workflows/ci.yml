@@ -32,6 +32,7 @@ jobs:
               - 'backend/**'
               - 'tests/**'
               - 'alembic/**'
+              - 'scripts/**'
               - 'requirements*.txt'
               - 'pyproject.toml'
               - 'docker-compose*.yml'
@@ -40,6 +41,15 @@ jobs:
               - 'frontend/**'
               - 'Dockerfile.frontend*'
               - '.github/workflows/ci.yml'
+
+  versions:
+    name: Version Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that all stated versions agree
+        run: python3 scripts/check_versions.py
 
   backend-lint:
     name: Backend Lint & Typecheck
