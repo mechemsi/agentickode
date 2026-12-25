@@ -12,6 +12,11 @@ concurrency:
   group: pr-checks-${{ github.ref }}
   cancel-in-progress: true
 
+# The token of a fork PR is read-only, so a comment there fails the job with a 403.
+# Steps that comment write the same text to the job summary instead.
+env:
+  IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+
 jobs:
   # ── Detect which parts of the codebase changed ─────────────────
   changes:
@@ -109,16 +114,17 @@ jobs:
             const status = process.env.PR_STATUS;
             const breakdown = process.env.PR_BREAKDOWN;
             const marker = '<!-- pr-size-check -->';
+            const isSameRepo = process.env.IS_SAME_REPO === 'true';
 
             // If under limits, remove existing comment if any
             if (status === 'pass') {
-              const { data: comments } = await github.rest.issues.listComments({
+              const { data: comments } = !isSameRepo ? { data: [] } : await github.rest.issues.listComments({
                 owner: context.repo.owner,
                 repo: context.repo.repo,
                 issue_number: context.issue.number,
               });
               const existing = comments.find(c => c.body.includes(marker));
-              if (existing) {
+              if (existing && isSameRepo) {
                 await github.rest.issues.deleteComment({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
@@ -164,6 +170,11 @@ jobs:
             bodyLines.push('> Consider splitting this PR into smaller, focused changes.');
 
             const body = bodyLines.join('\n');
+
+            if (!isSameRepo) {
+              await core.summary.addRaw(body, true).write();
+              return;
+            }
 
             const { data: comments } = await github.rest.issues.listComments({
               owner: context.repo.owner,
@@ -242,13 +253,14 @@ jobs:
         with:
           script: |
             const marker = '<!-- alembic-check -->';
+            const isSameRepo = process.env.IS_SAME_REPO === 'true';
             const behindStatus = process.env.BEHIND_STATUS;
             const behindCount = process.env.BEHIND_COUNT;
             const headsExit = parseInt(process.env.HEADS_EXIT, 10);
             const headsOutput = process.env.HEADS_OUTPUT;
             const hasIssues = behindStatus === 'behind' || headsExit !== 0;
 
-            const { data: comments } = await github.rest.issues.listComments({
+            const { data: comments } = !isSameRepo ? { data: [] } : await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
@@ -257,7 +269,7 @@ jobs:
 
             // All clear — remove comment if it exists
             if (!hasIssues) {
-              if (existing) {
+              if (existing && isSameRepo) {
                 await github.rest.issues.deleteComment({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
@@ -289,6 +301,11 @@ jobs:
             }
 
             const body = lines.join('\n');
+
+            if (!isSameRepo) {
+              await core.summary.addRaw(body, true).write();
+              return;
+            }
 
             if (existing) {
               await github.rest.issues.updateComment({
@@ -412,9 +429,10 @@ jobs:
         with:
           script: |
             const marker = '<!-- cpd-check -->';
+            const isSameRepo = process.env.IS_SAME_REPO === 'true';
             const hasIssues = process.env.HAS_ISSUES === 'true';
 
-            const { data: comments } = await github.rest.issues.listComments({
+            const { data: comments } = !isSameRepo ? { data: [] } : await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
@@ -422,7 +440,7 @@ jobs:
             const existing = comments.find(c => c.body.includes(marker));
 
             if (!hasIssues) {
-              if (existing) {
+              if (existing && isSameRepo) {
                 await github.rest.issues.deleteComment({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
@@ -489,6 +507,11 @@ jobs:
             );
 
             const body = lines.join('\n');
+
+            if (!isSameRepo) {
+              await core.summary.addRaw(body, true).write();
+              return;
+            }
 
             if (existing) {
               await github.rest.issues.updateComment({
@@ -583,13 +606,14 @@ jobs:
           script: |
             const fs = require('fs');
             const marker = '<!-- complexity-check -->';
+            const isSameRepo = process.env.IS_SAME_REPO === 'true';
             const backendHasIssues = process.env.BACKEND_HAS_ISSUES === 'true';
             const frontendHasIssues = process.env.FRONTEND_HAS_ISSUES === 'true';
             const backendChanged = process.env.BACKEND_CHANGED === 'true';
             const frontendChanged = process.env.FRONTEND_CHANGED === 'true';
             const hasAnyIssues = backendHasIssues || frontendHasIssues;
 
-            const { data: comments } = await github.rest.issues.listComments({
+            const { data: comments } = !isSameRepo ? { data: [] } : await github.rest.issues.listComments({
               owner: context.repo.owner,
               repo: context.repo.repo,
               issue_number: context.issue.number,
@@ -598,7 +622,7 @@ jobs:
 
             if (!hasAnyIssues) {
               // No issues — remove old comment if it exists
-              if (existing) {
+              if (existing && isSameRepo) {
                 await github.rest.issues.deleteComment({
                   owner: context.repo.owner,
                   repo: context.repo.repo,
@@ -644,6 +668,11 @@ jobs:
             );
 
             const body = lines.join('\n');
+
+            if (!isSameRepo) {
+              await core.summary.addRaw(body, true).write();
+              return;
+            }
 
             if (existing) {
               await github.rest.issues.updateComment({

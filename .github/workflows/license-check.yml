@@ -18,6 +18,11 @@ permissions:
   pull-requests: write
   issues: write
 
+# The token of a fork PR is read-only, so a comment there fails with a 403.
+# The same text goes to the job summary instead.
+env:
+  IS_SAME_REPO: ${{ github.event.pull_request.head.repo.full_name == github.repository }}
+
 jobs:
   check-license-headers:
     runs-on: ubuntu-latest
@@ -89,6 +94,11 @@ jobs:
           ENDOFBODY
           )
 
+          if [ "$IS_SAME_REPO" != "true" ]; then
+            printf '%s\n' "$BODY" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
           # Find existing comment by this bot with this heading
           EXISTING_COMMENT_ID=$(gh api "repos/${REPO}/issues/${PR_NUMBER}/comments" \
             --jq '.[] | select(.user.login == "github-actions[bot]") | select(.body | contains("License Header Check")) | .id' \
@@ -103,7 +113,7 @@ jobs:
           fi
 
       - name: Remove PR comment if passing
-        if: github.event_name == 'pull_request' && steps.check.outputs.status == 'passed'
+        if: github.event_name == 'pull_request' && steps.check.outputs.status == 'passed' && env.IS_SAME_REPO == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
@@ -182,6 +192,6 @@ jobs:
         env:
           COUNT: ${{ steps.check.outputs.count }}
         run: |
-          echo "::error::${COUNT} file(s) missing license headers. See job output or PR comment for details."
+          echo "::error::${COUNT} file(s) missing license headers. See job output, job summary or PR comment for details."
           cat /tmp/missing_files.txt
           exit 1
