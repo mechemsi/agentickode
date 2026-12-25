@@ -65,3 +65,18 @@ INSERT INTO agent_invocations (
 
 INSERT INTO task_logs (id, run_id, level, phase, message)
 VALUES (79, 76, 'info', 'implement', 'Tests pass');
+
+INSERT INTO discovered_agents (id, workspace_server_id, agent_name, user_context, agent_type, path)
+VALUES
+    (80, 71, 'claude', 'admin', 'cli_binary', '/usr/bin/claude'),
+    (81, 71, 'claude', 'worker', 'cli_binary', '/home/coder/bin/claude');
+
+INSERT INTO workspace_readiness (id, project_id, workspace_server_id, validation_status, check_results)
+VALUES (82, 'acme/shop', 71, 'passed', '{"node": "ok"}');
+
+INSERT INTO platform_crons (
+    id, name, description, schedule, prompt, agent_name, enabled, run_count, execution_log
+) VALUES (
+    83, 'nightly check', 'Added by hand', '0 3 * * *', 'Check the build', 'claude', false, 4,
+    '[{"result": "success"}]'
+);

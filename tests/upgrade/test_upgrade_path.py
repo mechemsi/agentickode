@@ -31,6 +31,7 @@ from backend.seed.agent_settings import seed_agent_settings
 from backend.seed.flow_prompts import seed_flow_prompts
 
 ROOT = Path(__file__).resolve().parents[2]
+STARTUP = Path(__file__).with_name("startup_v0_5_2.sql")
 SEED = Path(__file__).with_name("seed_v0_5_2.sql")
 V0_5_2_REVISION = "038"
 
@@ -44,8 +45,17 @@ KEPT_TABLES = [
     "task_runs",
     "agent_invocations",
     "task_logs",
+    "discovered_agents",
+    "workspace_readiness",
+    "platform_crons",
 ]
-REMOVED_TABLES = ["workflow_templates", "phase_executions", "role_configs", "role_assignments"]
+REMOVED_TABLES = [
+    "workflow_templates",
+    "phase_executions",
+    "role_configs",
+    "role_prompt_overrides",
+    "role_assignments",
+]
 REMOVED_COLUMNS = {
     "task_runs": {"workflow_template_id"},
     "agent_invocations": {"phase_execution_id"},
@@ -102,6 +112,7 @@ def upgrade() -> Iterator[tuple[str, Rows]]:
     asyncio.run(_execute(server, f"CREATE DATABASE {name}"))
     try:
         _alembic_upgrade(database_url, V0_5_2_REVISION)
+        asyncio.run(_execute(database_url, STARTUP.read_text(encoding="utf-8")))
         asyncio.run(_execute(database_url, SEED.read_text(encoding="utf-8")))
         before = asyncio.run(_rows(database_url))
         _alembic_upgrade(database_url, "head")
@@ -143,10 +154,7 @@ def test_removed_engine_tables_are_gone(upgrade: tuple[str, Rows]) -> None:
 def test_the_app_starts_twice_keeps_the_data_and_loads_every_model(
     upgrade: tuple[str, Rows],
 ) -> None:
-    """Startup alters tables and seeds defaults too, outside of Alembic.
-
-    Models are read only after it: platform_crons has no Alembic migration.
-    """
+    """Startup alters tables and seeds defaults too, outside of Alembic."""
     database_url, before = upgrade
 
     async def start(engine: AsyncEngine) -> None:
