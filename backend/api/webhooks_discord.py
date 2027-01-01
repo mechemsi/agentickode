@@ -6,16 +6,21 @@
 
 import logging
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api._pr_webhook_helpers import parse_json_body
+from backend.config import settings
 from backend.database import get_db
 from backend.services.messaging.agent_relay import AgentRelay
 from backend.services.messaging.command_executor import CommandExecutor
 from backend.services.messaging.command_parser import parse_command
+from backend.services.webhook_security import is_fresh, verify_ed25519
 
 logger = logging.getLogger("agentickode.webhooks.discord")
 router = APIRouter(tags=["webhooks-discord"])
+
+_MAX_AGE_SECONDS = 300
 
 # Discord interaction types
 _PING = 1
@@ -28,7 +33,18 @@ async def discord_webhook(
     db: AsyncSession = Depends(get_db),
 ):
     """Handle Discord interactions (slash commands)."""
-    body = await request.json()
+    raw = await request.body()
+    timestamp = request.headers.get("X-Signature-Timestamp", "")
+    if settings.discord_public_key and not (
+        is_fresh(timestamp, _MAX_AGE_SECONDS)
+        and verify_ed25519(
+            settings.discord_public_key,
+            timestamp.encode() + raw,
+            request.headers.get("X-Signature-Ed25519"),
+        )
+    ):
+        raise HTTPException(status_code=401, detail="invalid request signature")
+    body = parse_json_body(raw)
     interaction_type = body.get("type", 0)
 
     # Respond to Discord ping (verification)

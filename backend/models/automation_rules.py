@@ -4,16 +4,21 @@
 
 """AutomationRule model — configurable event-driven dispatch rules."""
 
-from sqlalchemy import Boolean, Column, DateTime, Integer, Text, func
+from sqlalchemy import Boolean, Column, DateTime, Integer, Text, false, func
 from sqlalchemy.dialects.postgresql import JSONB
 
 from backend.models.base import Base
+from backend.services.auth.terminal_request import is_terminal_request
 
 
 class AutomationRule(Base):
     __tablename__ = "automation_rules"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    # What the token of a terminal made never runs on the local server, also not later
+    from_terminal = Column(
+        Boolean, nullable=False, default=lambda: is_terminal_request.get(), server_default=false()
+    )
     project_id = Column(Text, nullable=True)  # nullable = global rule
     name = Column(Text, nullable=False)
     description = Column(Text, nullable=True)

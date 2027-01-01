@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from backend.services.workspace.agent_discovery import AgentDiscoveryService
+from backend.services.workspace.worker_user_service import copy_agent_logins_command
 
 if TYPE_CHECKING:
     from backend.models.agents import AgentSettings
@@ -49,21 +50,19 @@ def _wrap_as_user(cmd: str, username: str) -> str:
     )
     # Set HOME, PATH, and GIT_SSH_COMMAND so git SSH operations find the key
     ssh_key = f"{home}/.ssh/id_ed25519"
-    git_ssh = (
-        f'GIT_SSH_COMMAND="ssh -i {ssh_key} -o StrictHostKeyChecking=accept-new -o BatchMode=yes"'
-    )
+    git_ssh = f"ssh -i {shlex.quote(ssh_key)} -o StrictHostKeyChecking=accept-new -o BatchMode=yes"
     # Set NODE_EXTRA_CA_CERTS so Node.js-based tools (Claude CLI) trust system certs
     node_certs = "NODE_EXTRA_CA_CERTS=/etc/ssl/certs/ca-certificates.crt"
     inner = (
-        f"export HOME={home} && "
+        f"export HOME={shlex.quote(home)} && "
         f"export PATH={shlex.quote(user_path)} && "
-        f"export {git_ssh} && "
+        f"export GIT_SSH_COMMAND={shlex.quote(git_ssh)} && "
         f"export GIT_TERMINAL_PROMPT=0 && "
         f"export {node_certs} && "
-        f"cd {home} && "
+        f"cd {shlex.quote(home)} && "
         f"{cmd}"
     )
-    return f"runuser -l {username} -c {shlex.quote(inner)}"
+    return f"runuser -l {shlex.quote(username)} -c {shlex.quote(inner)}"
 
 
 @dataclass
@@ -183,15 +182,7 @@ class AgentInstallService:
         config that overwrites the credentials we previously copied.  This
         restores the root-level auth so plugin/marketplace commands succeed.
         """
-        safe_user = shlex.quote(username)
-        home = f"/home/{username}"
-        cmds = [
-            f"cp -fL /root/.claude.json {home}/.claude.json 2>/dev/null || true",
-            f"mkdir -p {home}/.claude",
-            f"cp -rnL /root/.claude/* {home}/.claude/ 2>/dev/null || true",
-            f"chown -R {safe_user}:{safe_user} {home}/.claude.json {home}/.claude 2>/dev/null || true",
-        ]
-        await self._ssh.run_command(" && ".join(cmds), timeout=15)
+        await self._ssh.run_command(copy_agent_logins_command(username), timeout=15)
 
     async def install_agent(self, agent_name: str, as_user: str | None = None) -> InstallResult:
         """Install an agent on the workspace server.

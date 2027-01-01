@@ -33,7 +33,9 @@ from backend.worker.phases._helpers import (
     close_run_session,
     ensure_agent_ready,
     get_workspace_server_id,
+    refuse_local_for_terminal,
 )
+from backend.worker.phases.finalization import clean_up
 from backend.worker.steps.agent_step import run_agent_step
 
 logger = logging.getLogger("agentickode.flow.executor")
@@ -79,6 +81,24 @@ async def _agent_for_run(run: TaskRun, flow: FlowPrompt, session: AsyncSession) 
         phase="agent",
     )
     return flow_agent
+
+
+async def _raise_if_agent_failed(
+    run: TaskRun, result: dict[str, Any], session: AsyncSession
+) -> None:
+    """Without this a run whose agent could not even start would end as completed."""
+    response = result.get("response")
+    if not isinstance(response, dict) or not response.get("exit_code"):
+        return
+    try:
+        await clean_up(run, session)
+    except Exception:
+        logger.warning("Run #%s: cleanup after the failed agent failed", run.id, exc_info=True)
+    # Its worktree is gone: a retry would clone the repository into that path and leave it there
+    base = (run.workspace_result or {}).get("base_clone_path")
+    run.workspace_path = base or run.workspace_path
+    # Goes out with notifications, so without the words of the agent. They are in coding_results.
+    raise RuntimeError(f"{result['agent']} failed with exit code {response['exit_code']}")
 
 
 async def execute_flow_prompt(
@@ -129,6 +149,7 @@ async def execute_flow_prompt(
         # Ensure the CLI agent is installed for the run-as (worker) user before
         # invoking it — parity with the legacy coding/reviewing phases. No-op for
         # root / non-CLI adapters; installs into the worker user's home otherwise.
+        await refuse_local_for_terminal(run, session)
         resolved = await services.agent_resolver.resolve_agent(
             agent_name, session, run.workspace_server_id, project_id=run.project_id
         )
@@ -164,6 +185,7 @@ async def execute_flow_prompt(
                 "suggestions": [],
             }
         await session.commit()
+        await _raise_if_agent_failed(run, result, session)
 
         await _run_phase("finalization", run, session, services)
 

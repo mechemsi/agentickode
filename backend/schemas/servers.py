@@ -7,6 +7,8 @@ from typing import Any
 
 from pydantic import BaseModel
 
+from backend.schemas.command_fields import OptionalPath, OptionalUserName, UserName
+
 
 class WorkspaceServerCreate(BaseModel):
     name: str
@@ -14,9 +16,9 @@ class WorkspaceServerCreate(BaseModel):
     port: int = 22
     username: str = "root"
     ssh_key_path: str | None = None
-    worker_user: str | None = "coder"
-    workspace_root: str | None = None  # if set, use this instead of auto-creating
-    workspace_folders: list[str] | None = None  # extra scan roots beyond workspace_root
+    worker_user: OptionalUserName | None = "coder"
+    workspace_root: OptionalPath | None = None  # if set, use this instead of auto-creating
+    workspace_folders: list[OptionalPath] | None = None  # extra scan roots beyond workspace_root
     setup_password: str | None = None  # transient — used to deploy SSH key, never stored
     max_concurrent_tasks: int = 1
     server_group_id: int | None = None
@@ -29,9 +31,9 @@ class WorkspaceServerUpdate(BaseModel):
     port: int | None = None
     username: str | None = None
     ssh_key_path: str | None = None
-    worker_user: str | None = None
-    workspace_root: str | None = None
-    workspace_folders: list[str] | None = None
+    worker_user: OptionalUserName | None = None
+    workspace_root: OptionalPath | None = None
+    workspace_folders: list[OptionalPath] | None = None
     max_concurrent_tasks: int | None = None
     server_group_id: int | None = None
     server_type: str | None = None
@@ -77,10 +79,11 @@ class WorkerUserPasswordRequest(BaseModel):
 class WorkerUserPasswordResult(BaseModel):
     success: bool
     error: str | None = None
+    warning: str | None = None
 
 
 class WorkerUserSetupRequest(BaseModel):
-    username: str = "coder"
+    username: UserName = "coder"
 
 
 class WorkerUserSetupResult(BaseModel):
@@ -113,7 +116,6 @@ class WorkspaceServerOut(BaseModel):
     error_message: str | None
     worker_user: str | None = None
     worker_user_status: str | None = None
-    worker_user_password: str | None = None
     max_concurrent_tasks: int = 1
     setup_log: dict[str, Any] | None = None
     agent_count: int = 0

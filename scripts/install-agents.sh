@@ -28,7 +28,9 @@ install_claude() {
     export PATH="$HOME/.local/bin:$PATH"
     # Register the AgenticKode platform MCP server
     AGENTICKODE_MCP_URL="${AGENTICKODE_URL:-http://localhost:8000}/mcp/sse"
-    claude mcp add agentickode --transport sse "$AGENTICKODE_MCP_URL" 2>/dev/null || true
+    # Single quotes: Claude reads the variable when it starts, it is not stored
+    claude mcp add agentickode --transport sse "$AGENTICKODE_MCP_URL" \
+        --header 'Authorization: Bearer ${AGENTICKODE_TOKEN}' 2>/dev/null || true
     echo "  Claude CLI installed: $(command -v claude || echo 'not found')"
     echo "  MCP server registered: $AGENTICKODE_MCP_URL"
 }

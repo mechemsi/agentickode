@@ -6,7 +6,7 @@
 
 from fastmcp import Context
 
-from backend.mcp.tools.projects import _api
+from backend.mcp.tools.projects import _api, url_part
 
 
 async def list_scheduled_tasks(ctx: Context, project_id: str) -> dict:
@@ -18,7 +18,7 @@ async def list_scheduled_tasks(ctx: Context, project_id: str) -> dict:
     Returns:
         List of scheduled tasks with cron expressions and status.
     """
-    return await _api(ctx, "get", f"/projects/{project_id}/scheduled-tasks")
+    return await _api(ctx, "get", f"/projects/{url_part(project_id)}/scheduled-tasks")
 
 
 async def create_scheduled_task(
@@ -44,7 +44,7 @@ async def create_scheduled_task(
     return await _api(
         ctx,
         "post",
-        f"/projects/{project_id}/scheduled-tasks",
+        f"/projects/{url_part(project_id)}/scheduled-tasks",
         json={
             "name": name,
             "schedule": schedule,

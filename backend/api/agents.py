@@ -10,24 +10,30 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database import get_db
 from backend.models import AgentSettings, DiscoveredAgent
-from backend.schemas import AgentSettingsIn, AgentSettingsOut
+from backend.schemas import AgentInventoryOut, AgentSettingsIn, AgentSettingsOut
+from backend.services.auth.terminal_request import is_terminal_request
 
 router = APIRouter(tags=["agents"])
 
 
-@router.get("/agents", response_model=list[AgentSettingsOut])
+def _shown(agent: AgentSettings) -> AgentInventoryOut:
+    shown = AgentInventoryOut if is_terminal_request.get() else AgentSettingsOut
+    return shown.model_validate(agent)
+
+
+@router.get("/agents", response_model=list[AgentSettingsOut | AgentInventoryOut])
 async def list_agents(db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(AgentSettings).order_by(AgentSettings.agent_name))
-    return result.scalars().all()
+    return [_shown(agent) for agent in result.scalars()]
 
 
-@router.get("/agents/{name}", response_model=AgentSettingsOut)
+@router.get("/agents/{name}", response_model=AgentSettingsOut | AgentInventoryOut)
 async def get_agent(name: str, db: AsyncSession = Depends(get_db)):
     result = await db.execute(select(AgentSettings).where(AgentSettings.agent_name == name))
     agent = result.scalar_one_or_none()
     if not agent:
         raise HTTPException(404, f"Agent '{name}' not found")
-    return agent
+    return _shown(agent)
 
 
 @router.put("/agents/{name}", response_model=AgentSettingsOut)

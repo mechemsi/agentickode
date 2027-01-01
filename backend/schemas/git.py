@@ -6,9 +6,11 @@ from datetime import datetime
 
 from pydantic import BaseModel
 
+from backend.schemas.command_fields import ToolName
+
 
 class SSHKeyCreate(BaseModel):
-    name: str
+    name: ToolName
     comment: str | None = None
 
 

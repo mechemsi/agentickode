@@ -24,12 +24,12 @@ def mock_ssh_for_projects():
             return_value=SSHTestResultData(success=True, latency_ms=5.0)
         )
 
-        # Also mock executor_for_server in projects API (for create_project SSH validation)
+        # Also mock worker_executor in projects API (for create_project SSH validation)
         proj_ssh_instance = AsyncMock()
         proj_ssh_instance.run_command = AsyncMock(return_value=("ref HEAD", "", 0))
         with (
             patch(
-                "backend.api.projects.executor_for_server",
+                "backend.api.projects.worker_executor",
                 return_value=proj_ssh_instance,
             ),
             patch(

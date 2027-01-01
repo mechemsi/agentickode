@@ -17,8 +17,8 @@ from backend.repositories.project_config_repo import ProjectConfigRepository
 from backend.repositories.readiness_repo import WorkspaceReadinessRepository
 from backend.repositories.workspace_server_repo import WorkspaceServerRepository
 from backend.schemas.readiness import WorkspaceReadinessOut
-from backend.services.workspace.command_executor import executor_for_server
 from backend.services.workspace.readiness_service import TTL_DAYS, WorkspaceReadinessService
+from backend.services.workspace.worker_executor import worker_executor
 
 router = APIRouter(tags=["workspace-readiness"])
 
@@ -73,8 +73,8 @@ async def trigger_validation(server_id: int, project_id: str, db: AsyncSession =
         root = server.workspace_root or "/home/workspace"
         workspace_path = f"{root}/{workspace_path}".rstrip("/")
 
-    ssh = executor_for_server(server)
-    worker_user = server.worker_user
+    worker_user = project.worker_user_override or server.worker_user
+    ssh = worker_executor(server, worker_user)
     dev_commands = ws_cfg.get("dev_commands")
 
     svc = WorkspaceReadinessService(ssh, worker_user=worker_user)

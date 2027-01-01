@@ -7,15 +7,19 @@
 import asyncio
 import logging
 import os
+import shlex
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.automation_rules import AutomationRule
+from backend.models.local_sessions import LocalTerminalSession
 from backend.repositories.automation_rule_repo import AutomationRuleRepository
 from backend.repositories.project_config_repo import ProjectConfigRepository
+from backend.services.local_tmux import tmux_command, tmux_exists
 from backend.services.run_factory import create_task_run
 
 logger = logging.getLogger("agentickode.rules_engine")
@@ -137,6 +141,8 @@ class RulesEngine:
                 "trigger_source": event.source,
             },
         )
+        if rule.from_terminal:
+            run.from_terminal = True
         session.add(run)
         logger.info("Rule %d dispatched run for '%s'", rule.id, title)
 
@@ -165,21 +171,22 @@ class RulesEngine:
             "PATH": f"/root/.local/bin:/root/.local/share/claude/bin:{os.environ.get('PATH', '')}",
         }
 
-        # Check tmux session exists
-        check = await asyncio.create_subprocess_shell(
-            f"tmux has-session -t {tmux_name} 2>/dev/null",
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        owner = await session.execute(
+            select(LocalTerminalSession.run_as_user).where(
+                LocalTerminalSession.tmux_name == str(tmux_name)
+            )
         )
-        await check.wait()
-        if check.returncode != 0:
+        run_as_user = owner.scalars().first()
+        if not await tmux_exists(str(tmux_name), run_as_user):
             logger.warning("Rule %d: tmux session %s not found", rule.id, tmux_name)
             return
 
         # Send keys to tmux
-        escaped = message.replace("'", "'\\''")
         await asyncio.create_subprocess_shell(
-            f"tmux send-keys -t {tmux_name} '{escaped}' Enter",
+            tmux_command(
+                f"tmux send-keys -t {shlex.quote(str(tmux_name))} -- {shlex.quote(message)} Enter",
+                run_as_user,
+            ),
             env=env,
         )
         logger.info("Rule %d: sent message to session %s", rule.id, tmux_name)

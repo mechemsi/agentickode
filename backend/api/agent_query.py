@@ -23,7 +23,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from backend.database import async_session
 from backend.models import AgentLoopExecution, TaskRun
 from backend.models.servers import WorkspaceServer
-from backend.services.workspace.command_executor import CommandExecutor, executor_for_server
+from backend.services.auth.internal_token import internal_auth_headers
+from backend.services.auth.local_runs import refuse_local_runs_to_terminals
+from backend.services.auth.terminal_request import is_terminal_request
+from backend.services.workspace.command_executor import CommandExecutor
+from backend.worker.phases._helpers import get_ssh_for_run
 
 router = APIRouter(tags=["agent-query"])
 
@@ -66,7 +70,7 @@ async def query_run_agent(run_id: int, req: QueryRequest):
 
         # Get workspace server + SSH
         try:
-            ssh, workspace, worker_user = await _get_ssh_context(db, run)
+            ssh, workspace = await _get_ssh_context(db, run)
         except HTTPException:
             raise
         except Exception as exc:
@@ -87,18 +91,8 @@ async def query_run_agent(run_id: int, req: QueryRequest):
         cmd = (
             f"cd {shlex.quote(workspace)} && "
             f"cat {shlex.quote(q_path)} | "
-            f"claude --print --output-format json --resume {session_id}"
+            f"claude --print --output-format json --resume {shlex.quote(session_id)}"
         )
-
-        # Wrap for non-root if needed
-        if ssh.username == "root" and worker_user:
-            user_path = (
-                f"/home/{worker_user}/.local/bin"
-                f":/home/{worker_user}/.claude/bin"
-                ":/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
-            )
-            inner = f"export PATH={shlex.quote(user_path)} && {cmd}"
-            cmd = f"runuser -u {worker_user} -- bash -c {shlex.quote(inner)}"
 
         # Execute and wait for response
         try:
@@ -142,7 +136,7 @@ async def get_run_diff(run_id: int):
         if not run:
             raise HTTPException(404, "Run not found")
 
-        ssh, workspace, _worker_user = await _get_ssh_context(db, run)
+        ssh, workspace = await _get_ssh_context(db, run)
         ws = shlex.quote(workspace)
 
         # Get diff from the branch
@@ -174,7 +168,7 @@ async def get_run_plan(run_id: int):
             return {"plan": run.agent_plan, "source": "database"}
 
         # Try reading from workspace
-        ssh, workspace, _ = await _get_ssh_context(db, run)
+        ssh, workspace = await _get_ssh_context(db, run)
         ws = shlex.quote(workspace)
         stdout, _, rc = await ssh.run_command(
             f"cat {ws}/.autodev/plan.json 2>/dev/null",
@@ -200,14 +194,19 @@ async def create_run_and_wait(req: RunAndWaitRequest):
 
     from backend.mcp.tools.projects import _BASE_URL
 
+    # The request below carries the internal token, so the check has to be here
+    async with async_session() as db:
+        await refuse_local_runs_to_terminals(db, req.project_id)
+
     # Create the run
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, headers=internal_auth_headers()) as client:
         create_resp = await client.post(
             f"{_BASE_URL}/api/runs",
             json={
                 "project_id": req.project_id,
                 "title": req.title,
                 "description": req.description,
+                "from_terminal": is_terminal_request.get(),
                 **({"execution_mode": req.execution_mode} if req.execution_mode else {}),
             },
         )
@@ -226,7 +225,7 @@ async def create_run_and_wait(req: RunAndWaitRequest):
         poll_interval = min(poll_interval * 1.5, 30)  # 5s → 7.5s → 11s → ... → max 30s
 
         try:
-            async with httpx.AsyncClient(timeout=30) as client:
+            async with httpx.AsyncClient(timeout=30, headers=internal_auth_headers()) as client:
                 resp = await client.get(f"{_BASE_URL}/api/runs/{run_id}")
                 resp.raise_for_status()
                 run = resp.json()
@@ -277,19 +276,10 @@ async def _get_session_id(db: AsyncSession, run: TaskRun) -> str | None:
     return None
 
 
-async def _get_ssh_context(
-    db: AsyncSession, run: TaskRun
-) -> tuple[CommandExecutor, str, str | None]:
-    """Get SSH service, workspace path, and worker user for a run."""
+async def _get_ssh_context(db: AsyncSession, run: TaskRun) -> tuple[CommandExecutor, str]:
+    """Get the command service and workspace path for a run."""
     if not run.workspace_server_id:
         raise HTTPException(400, "Run has no workspace server")
-
-    server = await db.get(WorkspaceServer, run.workspace_server_id)
-    if not server:
+    if not await db.get(WorkspaceServer, run.workspace_server_id):
         raise HTTPException(404, "Workspace server not found")
-
-    ssh = executor_for_server(server)
-    workspace = str(run.workspace_path or "")
-    worker_user = str(server.worker_user) if server.worker_user else None
-
-    return ssh, workspace, worker_user
+    return await get_ssh_for_run(run, db), str(run.workspace_path or "")

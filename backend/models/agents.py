@@ -9,12 +9,14 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     Text,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from backend.models.base import Base
+from backend.services.auth.terminal_request import is_terminal_request
 
 
 class AgentSettings(Base):
@@ -69,6 +71,10 @@ class ScheduledTask(Base):
     __tablename__ = "scheduled_tasks"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    # What the token of a terminal made never runs on the local server, also not later
+    from_terminal = Column(
+        Boolean, nullable=False, default=lambda: is_terminal_request.get(), server_default=false()
+    )
     project_id = Column(
         Text, ForeignKey("project_configs.project_id", ondelete="CASCADE"), nullable=False
     )
@@ -87,6 +93,10 @@ class MonitoringRule(Base):
     __tablename__ = "monitoring_rules"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    # What the token of a terminal made never runs on the local server, also not later
+    from_terminal = Column(
+        Boolean, nullable=False, default=lambda: is_terminal_request.get(), server_default=false()
+    )
     project_id = Column(
         Text, ForeignKey("project_configs.project_id", ondelete="CASCADE"), nullable=False
     )

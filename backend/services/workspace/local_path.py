@@ -29,7 +29,7 @@ from backend.services.workspace.command_executor import CommandExecutor
 
 # Same allowlist as worktree.py so a path that survives this check is safe
 # to pass to ``make_worktree_paths`` later.
-_PATH_RE = re.compile(r"^/[A-Za-z0-9_./\-]+$")
+_PATH_RE = re.compile(r"/[A-Za-z0-9_./\-]+")
 
 _CHECK_TIMEOUT = 15
 
@@ -54,7 +54,7 @@ async def validate_local_path(executor: CommandExecutor, path: str) -> LocalPath
     returns a status struct the caller can log (e.g. into the workspace
     setup step result).
     """
-    if not _PATH_RE.match(path):
+    if not _PATH_RE.fullmatch(path):
         raise LocalPathError(f"unsafe local_path: {path!r}")
     normalized = path.rstrip("/") or "/"
 

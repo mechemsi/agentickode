@@ -113,7 +113,9 @@ _CLAUDE_POST_INSTALL = [
     # Register the AgenticKode platform MCP server so Claude can control the platform
     (
         'AGENTICKODE_MCP_URL="${AGENTICKODE_URL:-http://localhost:8000}/mcp/sse" && '
-        'claude mcp add agentickode --transport sse "$AGENTICKODE_MCP_URL" || true'
+        'claude mcp add agentickode --transport sse "$AGENTICKODE_MCP_URL" '
+        # Single quotes: Claude reads the variable when it starts, it is not stored
+        "--header 'Authorization: Bearer ${AGENTICKODE_TOKEN}' || true"
     ),
 ]
 

@@ -42,6 +42,10 @@ fi
 echo "Running database migrations..."
 alembic upgrade head
 
+# A token for AgenticKode's own calls to its API. Made here, not in Python, so that it
+# stays the same when uvicorn reloads.
+export AGENTICKODE_INTERNAL_TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+
 echo "Starting uvicorn..."
 RELOAD_FLAG="${UVICORN_RELOAD:+--reload}"
 exec uvicorn backend.main:app --host 0.0.0.0 --port 8000 $RELOAD_FLAG

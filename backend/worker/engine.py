@@ -22,6 +22,7 @@ from backend.dependencies import get_service_container
 from backend.models import TaskRun
 from backend.models.servers import WorkspaceServer
 from backend.repositories.app_setting_repo import AppSettingRepository
+from backend.services.auth.local_runs import servers_for
 from backend.services.container import ServiceContainer
 from backend.services.git.protocol import get_git_provider
 from backend.services.http_client import get_http_client
@@ -172,6 +173,9 @@ class WorkerEngine:
             candidates = [run.workspace_server_id]
             if run.workspace_server_id is None:
                 candidates = await rank_workspaces_for_run(run.project_id, session) or [None]
+            candidates = await servers_for(session, run, candidates)
+            if not candidates:
+                continue
             for server_id in candidates:
                 dispatch_key = (run.project_id, server_id)
                 if dispatch_key in active_workspaces or dispatch_key in dispatched_workspaces:
@@ -363,7 +367,7 @@ class WorkerEngine:
                     try:
                         list_cmd = "tmux list-sessions -F '#{session_name}' 2>/dev/null || true"
                         if user and user != "root":
-                            list_cmd = f"runuser -l {user} -c {shlex.quote(list_cmd)}"
+                            list_cmd = f"runuser -l {shlex.quote(user)} -c {shlex.quote(list_cmd)}"
                         stdout, _stderr, _exit_code = await ssh.run_command(list_cmd)
                         if stdout.strip():
                             active_tmux.update(stdout.strip().split("\n"))

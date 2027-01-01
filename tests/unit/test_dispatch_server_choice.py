@@ -5,7 +5,7 @@
 """The dispatcher reserves a server for runs created without one."""
 
 import asyncio
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -13,6 +13,8 @@ from sqlalchemy.ext.asyncio import async_sessionmaker
 from backend.models import ProjectConfig, ProjectWorkspaceServer, WorkspaceServer
 from backend.services.queue_service import QueueService
 from backend.worker.engine import WorkerEngine
+from backend.worker.phases._helpers import get_workspace_server_id
+from backend.worker.steps.agent_step import run_agent_step
 
 pytestmark = pytest.mark.usefixtures("seed_proj1")
 
@@ -213,3 +215,59 @@ async def test_interrupted_runs_start_again_after_a_restart(
         await engine._dispatch_pending(db_session)
 
     assert set(engine._active_runs) == {run.id for run in interrupted}
+
+
+class TestRunsOfATerminal:
+    """Their token allows nothing on the local server, and the servers can change meanwhile."""
+
+    async def _dispatched(self, db_session) -> list[int]:
+        engine = WorkerEngine()
+        with (
+            patch.object(engine, "_run_pipeline", new_callable=AsyncMock) as pipeline,
+            patch.object(engine, "_has_capacity", AsyncMock(return_value=True)),
+        ):
+            await engine._dispatch_pending(db_session)
+            await asyncio.gather(*engine._active_runs.values())
+        return [call.args[0] for call in pipeline.await_args_list]
+
+    async def test_without_a_server_it_fails_instead_of_running_locally(self, db_session, add_run):
+        run = await add_run(from_terminal=True)
+        other = await add_run(project_id="proj-1")
+        assert await self._dispatched(db_session) == [other.id]
+        assert run.status == "failed" and "local server" in run.error_message
+
+    async def test_it_takes_only_the_server_that_is_not_local(
+        self, db_session, add_run, add_servers
+    ):
+        first, second = await add_servers(1, 1)
+        (await db_session.get(WorkspaceServer, first)).server_type = "local"
+        run = await add_run(from_terminal=True)
+        assert await self._dispatched(db_session) == [run.id]
+        assert run.workspace_server_id == second
+
+    async def test_a_server_that_became_local_is_refused(self, db_session, add_run, add_servers):
+        [server] = await add_servers(1)
+        run = await add_run(from_terminal=True, workspace_server_id=server)
+        (await db_session.get(WorkspaceServer, server)).server_type = "local"
+        await db_session.commit()
+        assert await self._dispatched(db_session) == []
+        assert run.status == "failed"
+
+    @pytest.mark.parametrize("change", ["local", "deleted"])
+    async def test_a_server_that_changes_after_the_dispatch_is_refused(
+        self, db_session, add_run, add_servers, change
+    ):
+        [server_id] = await add_servers(1)
+        run = await add_run(from_terminal=True, workspace_server_id=server_id)
+        assert await get_workspace_server_id(run, db_session) == server_id
+        if change == "local":
+            (await db_session.get(WorkspaceServer, server_id)).server_type = "local"
+        else:
+            run.workspace_server_id = None  # what the foreign key does
+        await db_session.commit()
+        with pytest.raises(ValueError, match="terminal"):
+            await get_workspace_server_id(run, db_session)
+        services = MagicMock()
+        with pytest.raises(ValueError, match="terminal"):
+            await run_agent_step(run, db_session, services, {"params": {"prompt": "x"}})
+        services.agent_resolver.resolve_agent.assert_not_called()

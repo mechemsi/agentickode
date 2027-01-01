@@ -86,7 +86,7 @@ export const syncWorkerUser = (id: number) =>
   post<WorkerUserSetupResult>(`/workspace-servers/${id}/worker-user/sync`);
 
 export const setWorkerUserPassword = (id: number, password: string) =>
-  post<{ success: boolean; error: string | null }>(
+  post<{ success: boolean; error: string | null; warning: string | null }>(
     `/workspace-servers/${id}/worker-user/set-password`,
     { password },
   );

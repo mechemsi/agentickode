@@ -21,7 +21,7 @@ from backend.services.adapters.cli_adapter import CLIAdapter
 from backend.services.agent_resolver import ResolvedAgent
 from backend.services.container import ServiceContainer
 from backend.services.workspace.usernames import validate_username
-from backend.worker.phases._helpers import get_project_config
+from backend.worker.phases._helpers import get_project_config, refuse_local_for_terminal
 from backend.worker.steps.templating import render
 
 logger = logging.getLogger(__name__)
@@ -36,8 +36,6 @@ def _adapter_kwargs(phase_config: dict[str, Any]) -> dict[str, Any]:
     kwargs: dict[str, Any] = {
         "timeout": int(phase_config.get("timeout_seconds") or DEFAULT_TIMEOUT),
     }
-    if "cli_flags" in phase_config:
-        kwargs["cli_flags"] = phase_config["cli_flags"]
     if "environment_vars" in phase_config:
         kwargs["environment_vars"] = phase_config["environment_vars"]
     if "session_id" in params:
@@ -67,6 +65,7 @@ async def run_agent_step(
     rendered_prompt = await render(raw_prompt, task_run, session)
     kwargs = _adapter_kwargs(phase_config)
 
+    await refuse_local_for_terminal(task_run, session)
     resolved: ResolvedAgent = await services.agent_resolver.resolve_agent(
         agent_name,
         session,
@@ -74,6 +73,10 @@ async def run_agent_step(
         project_id=task_run.project_id,
     )
     adapter = resolved.adapter
+    # The flags of the agent's settings page apply to every run; the step's own win.
+    agent_flags = resolved.agent_settings.cli_flags if resolved.agent_settings else None
+    if cli_flags := {**(agent_flags or {}), **(phase_config.get("cli_flags") or {})}:
+        kwargs["cli_flags"] = cli_flags
 
     # Resolve effective run-as: step ``params.run_as`` wins over project
     # override. When the adapter is a ``CLIAdapter`` we temporarily flip

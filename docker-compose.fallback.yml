@@ -9,11 +9,13 @@
 # publish them in *both* modes, defeating the routed/fallback split and
 # risking host-port collisions when the hub is up.
 
+# The ports answer only on this machine. To open them to others, set BIND_ADDRESS in .env.
+
 services:
   frontend:
     ports:
-      - "5173:5173"
+      - "${BIND_ADDRESS:-127.0.0.1}:5173:5173"
 
   backend:
     ports:
-      - "8222:8000"
+      - "${BIND_ADDRESS:-127.0.0.1}:8222:8000"

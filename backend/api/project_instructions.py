@@ -20,6 +20,7 @@ from backend.schemas.instructions import (
     PromptPreviewRequest,
     PromptPreviewResponse,
 )
+from backend.services.auth.terminal_request import refuse_to_terminals
 
 router = APIRouter(tags=["project-instructions"])
 
@@ -54,6 +55,7 @@ async def upsert_global_instruction(
     body: ProjectInstructionIn,
     repo: ProjectInstructionRepository = Depends(_instr_repo),
 ):
+    refuse_to_terminals("changing instructions")
     return await repo.upsert(project_id, "__global__", body.content)
 
 
@@ -67,6 +69,7 @@ async def upsert_phase_instruction(
     body: ProjectInstructionIn,
     repo: ProjectInstructionRepository = Depends(_instr_repo),
 ):
+    refuse_to_terminals("changing instructions")
     if phase not in ("planning", "coding", "reviewing"):
         raise HTTPException(status_code=400, detail=f"Invalid phase: {phase}")
     return await repo.upsert(project_id, phase, body.content)
@@ -78,6 +81,7 @@ async def delete_instruction(
     phase: str,
     repo: ProjectInstructionRepository = Depends(_instr_repo),
 ):
+    refuse_to_terminals("changing instructions")
     instruction = await repo.get_for_phase(project_id, phase)
     if not instruction:
         raise HTTPException(status_code=404, detail="Instruction not found")
@@ -121,6 +125,7 @@ async def create_secret(
     body: ProjectSecretIn,
     repo: ProjectSecretRepository = Depends(_secret_repo),
 ):
+    refuse_to_terminals("changing secrets")
     return await repo.create(
         project_id=project_id,
         name=body.name,
@@ -140,6 +145,7 @@ async def update_secret(
     body: ProjectSecretUpdate,
     repo: ProjectSecretRepository = Depends(_secret_repo),
 ):
+    refuse_to_terminals("changing secrets")
     secret = await repo.get_by_id(secret_id)
     if not secret or secret.project_id != project_id:
         raise HTTPException(status_code=404, detail="Secret not found")
@@ -153,6 +159,7 @@ async def delete_secret(
     secret_id: int,
     repo: ProjectSecretRepository = Depends(_secret_repo),
 ):
+    refuse_to_terminals("changing secrets")
     secret = await repo.get_by_id(secret_id)
     if not secret or secret.project_id != project_id:
         raise HTTPException(status_code=404, detail="Secret not found")

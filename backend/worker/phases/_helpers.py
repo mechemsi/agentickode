@@ -26,7 +26,8 @@ from backend.services.encryption import decrypt_value
 from backend.services.git import GitAccessService
 from backend.services.git import ops as git_ops
 from backend.services.workspace.agent_install_service import AgentInstallService
-from backend.services.workspace.command_executor import CommandExecutor, executor_for_server
+from backend.services.workspace.command_executor import CommandExecutor
+from backend.services.workspace.worker_executor import worker_executor
 from backend.services.workspace.worker_user_service import WorkerUserService
 from backend.services.workspace.workspace_selector import select_workspace_for_run
 
@@ -45,6 +46,22 @@ async def get_project_config(task_run: TaskRun, session: AsyncSession) -> Projec
     return result.scalar_one_or_none()
 
 
+async def refuse_local_for_terminal(task_run: TaskRun, session: AsyncSession) -> None:
+    """Raise when a run that a terminal started has no server left, or one that is local by now.
+
+    The dispatch checks this too, but the server can change after it.
+    """
+    if not task_run.from_terminal:
+        return
+    found = await session.execute(
+        select(WorkspaceServer.server_type).where(
+            WorkspaceServer.id == task_run.workspace_server_id
+        )
+    )
+    if found.scalar_one_or_none() in (None, "local"):
+        raise ValueError("The token of a terminal does not allow runs on the local server.")
+
+
 async def get_workspace_server_id(task_run: TaskRun, session: AsyncSession) -> int | None:
     """Resolve workspace_server_id for a task run.
 
@@ -53,6 +70,7 @@ async def get_workspace_server_id(task_run: TaskRun, session: AsyncSession) -> i
     2. The project's server with the fewest active runs, ties broken by priority.
     3. The local platform server.
     """
+    await refuse_local_for_terminal(task_run, session)
     run_server_id: int | None = task_run.workspace_server_id  # type: ignore[assignment]
     if run_server_id is not None:
         return run_server_id
@@ -89,10 +107,11 @@ async def get_workspace_server(task_run: TaskRun, session: AsyncSession) -> Work
 async def get_ssh_for_run(task_run: TaskRun, session: AsyncSession) -> CommandExecutor:
     """Create a CommandExecutor for the task run's workspace server.
 
-    Returns an SSHService for remote servers, LocalCommandService for the platform.
+    It works as the worker user, when one is set and we would be root without.
     """
     server = await get_workspace_server(task_run, session)
-    return executor_for_server(server)
+    project = await get_project_config(task_run, session)
+    return worker_executor(server, project.worker_user_override if project else None)  # type: ignore[arg-type]
 
 
 async def get_project_token(task_run: TaskRun, session: AsyncSession) -> str | None:

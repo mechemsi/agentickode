@@ -184,7 +184,7 @@ class SessionService:
 
         # Read existing settings, merge our config
         read_cmd = f"cat {shlex.quote(settings_file)} 2>/dev/null || echo '{{}}'"
-        stdout, _stderr, _rc = await self._ssh.run_command(read_cmd)
+        stdout, _stderr, _rc = await self._ssh.run_command(self._as_user(read_cmd))
 
         try:
             settings = json.loads(stdout.strip())
@@ -216,19 +216,18 @@ class SessionService:
         # Accept bypass permissions warning
         settings["bypassPermissions"] = True
 
-        settings_json = json.dumps(settings, indent=2)
-        owner = user_context if user_context and user_context != "root" else "root"
+        # As the user: root would follow a link that they put in their home folder.
+        # rm: files of older versions belong to root.
         write_cmd = (
-            f"mkdir -p {shlex.quote(settings_dir)} && "
-            f"cat > {shlex.quote(settings_file)} << 'AUTODEV_EOF'\n"
-            f"{settings_json}\n"
-            f"AUTODEV_EOF"
+            f"mkdir -p {shlex.quote(settings_dir)} && rm -f {shlex.quote(settings_file)} && "
+            f"cat > {shlex.quote(settings_file)}"
         )
-        if owner != "root":
-            write_cmd += f" && chown -R {shlex.quote(owner)}:{shlex.quote(owner)} {shlex.quote(settings_dir)}"
-
-        await self._ssh.run_command(write_cmd)
-        logger.debug("Configured Claude settings for %s: dirs=%s", owner, dirs_to_approve)
+        _out, stderr, rc = await self._ssh.run_command(
+            self._as_user(write_cmd), stdin=json.dumps(settings, indent=2) + "\n"
+        )
+        if rc != 0:
+            logger.warning("Cannot write %s: %s", settings_file, stderr.strip())
+        logger.debug("Configured Claude settings for %s: dirs=%s", user_context, dirs_to_approve)
 
     async def _tmux_send(self, tmux_name: str, *keys: str) -> None:
         """Send one or more keys to a tmux session."""

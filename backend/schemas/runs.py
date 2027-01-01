@@ -101,6 +101,8 @@ class CreateRunRequest(BaseModel):
     issue_number: int | None = None
     issue_url: str | None = None
     skip_schedule: bool = False
+    # Never on the local server. Set for a terminal by the API itself
+    from_terminal: bool = False
 
 
 class CreateRunResponse(BaseModel):

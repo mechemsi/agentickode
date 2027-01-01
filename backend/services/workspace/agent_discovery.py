@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import shlex
 from dataclasses import dataclass, field
 
 from backend.services.workspace.command_executor import CommandExecutor
@@ -52,7 +53,7 @@ class AgentDiscoveryService:
         return await self._ssh.run_command(cmd, timeout=timeout)
 
     async def _check_cli_agent(self, name: str, as_user: str | None = None) -> AgentInfo | None:
-        stdout, _, exit_code = await self._run(f"command -v {name}", as_user)
+        stdout, _, exit_code = await self._run(f"command -v {shlex.quote(name)}", as_user)
         if exit_code != 0:
             return None
 
@@ -67,7 +68,7 @@ class AgentDiscoveryService:
 
     async def _get_version(self, name: str, as_user: str | None = None) -> str | None:
         stdout, _, exit_code = await self._run(
-            f"{name} --version 2>/dev/null || {name} -V 2>/dev/null",
+            f"{shlex.quote(name)} --version 2>/dev/null || {shlex.quote(name)} -V 2>/dev/null",
             as_user,
         )
         if exit_code == 0 and stdout.strip():

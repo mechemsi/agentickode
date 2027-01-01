@@ -22,6 +22,7 @@ from backend.services.adapters.cli_wrappers import (
     apply_env_vars,
     wrap_generate_for_user,
 )
+from backend.services.workspace.worker_executor import as_worker
 
 if TYPE_CHECKING:
     from backend.services.workspace.command_executor import CommandExecutor
@@ -48,7 +49,7 @@ class CLIAdapter:
         command_templates: dict | None = None,
         needs_non_root: bool | None = None,
     ):
-        self._ssh = ssh_service
+        self._server_ssh = ssh_service
         self._agent = agent_name
         self._server_name = server_name
         self._worker_user = worker_user
@@ -80,7 +81,13 @@ class CLIAdapter:
 
     @property
     def ssh(self) -> CommandExecutor:
-        return self._ssh
+        """The server itself, to set up users and agents on it."""
+        return self._server_ssh
+
+    @property
+    def _ssh(self) -> CommandExecutor:
+        """For the work of the agent: as the worker user, when we would be root without."""
+        return as_worker(self._server_ssh, self._worker_user)
 
     @property
     def worker_user(self) -> str | None:
@@ -171,48 +178,40 @@ class CLIAdapter:
         stdout, _, rc = await self._run_ssh(write_cmd, 10, log_fn, "write-prompt")
         prompt_file = stdout.strip()
 
+        values = {
+            "prompt_file": shlex.quote(prompt_file),
+            "session_id": shlex.quote(str(session_id or "")),
+            "workspace": shlex.quote(str(workspace or "")),
+        }
+
         # Use session variant if session_id provided and supported
         # workspace is required for session commands — Claude stores sessions per-project
         if session_id and workspace and cmds.get("supports_session"):
             if new_session and "generate_session_start" in cmds:
                 # Start a brand new named session
-                cmd = str(cmds["generate_session_start"]).format(
-                    prompt_file=prompt_file,
-                    session_id=session_id,
-                    workspace=workspace,
-                )
+                cmd = str(cmds["generate_session_start"]).format(**values)
                 await log_fn(
                     f"[agent] invoking {self._agent} generate (new session={str(session_id)[:8]}...)"
                 )
             elif "generate_continue" in cmds:
                 # Resume existing session
-                cmd = str(cmds["generate_continue"]).format(
-                    prompt_file=prompt_file,
-                    session_id=session_id,
-                    workspace=workspace,
-                )
+                cmd = str(cmds["generate_continue"]).format(**values)
                 await log_fn(
                     f"[agent] invoking {self._agent} generate (resume session={str(session_id)[:8]}...)"
                 )
             else:
-                cmd = str(cmds["generate"]).format(prompt_file=prompt_file)
+                cmd = str(cmds["generate"]).format(prompt_file=values["prompt_file"])
                 await log_fn(f"[agent] invoking {self._agent} generate")
         else:
-            cmd = str(cmds["generate"]).format(prompt_file=prompt_file)
+            cmd = str(cmds["generate"]).format(prompt_file=values["prompt_file"])
             await log_fn(f"[agent] invoking {self._agent} generate")
 
-        # If SSH user is root and agent needs non-root (or worker_user is set), wrap
-        # (session data lives under the coder user, so --resume must run as same user)
-        if (self._needs_non_root or self._worker_user) and self._ssh.username == "root":
-            if self._worker_user:
-                cmd = wrap_generate_for_user(cmd, prompt_file, self._worker_user)
-            else:
-                cmd = wrap_generate_for_user(cmd, prompt_file, _CODER_USER)
+        cmd = apply_cli_flags(cmd, kwargs.get("cli_flags") or {})  # type: ignore[arg-type]
 
-        # Apply extra CLI flags and environment variables from AgentSettings
-        extra_cli_flags: dict = kwargs.get("cli_flags", {})  # type: ignore[assignment]
-        if extra_cli_flags:
-            cmd = apply_cli_flags(cmd, extra_cli_flags)
+        # (session data lives under the coder user, so --resume must run as same user)
+        if self._needs_non_root and not self._worker_user and self._ssh.username == "root":
+            cmd = wrap_generate_for_user(cmd, prompt_file, _CODER_USER)
+
         env_vars: dict = kwargs.get("environment_vars", {})  # type: ignore[assignment]
         if env_vars:
             cmd = apply_env_vars(cmd, env_vars)
@@ -228,10 +227,19 @@ class CLIAdapter:
             await log_fn(f"[agent] generate stderr: {stderr.strip()[:300]}")
 
         # Cleanup temp file
-        await self._ssh.run_command(f"rm -f {prompt_file}", timeout=5)
+        await self._ssh.run_command(f"rm -f {values['prompt_file']}", timeout=5)
 
         if rc != 0:
-            logger.warning("CLI generate failed (rc=%d, %.1fs): %s", rc, elapsed, stderr[:500])
+            # Callers post the answer, for example as a review. Logs and errors, which go out
+            # with notifications, stay without the words of the agent.
+            logger.warning(
+                "CLI generate failed (rc=%d, %.1fs, stdout %d chars, stderr %d chars)",
+                rc,
+                elapsed,
+                len(stdout),
+                len(stderr),
+            )
+            raise RuntimeError(f"{self.provider_name} failed with exit code {rc}")
         return self._parse_json_output(stdout)
 
     async def run_task(self, workspace: str, instruction: str, **kwargs: object) -> dict:
@@ -252,11 +260,4 @@ class CLIAdapter:
     async def is_available(self) -> bool:
         check_cmd = str(self._commands["check"])
         _, _, rc = await self._ssh.run_command(check_cmd, timeout=10)
-        if rc == 0:
-            return True
-        # Agent may be installed for worker user only (e.g. /home/coder/.local/bin)
-        if self._worker_user:
-            wrapped = f"runuser -l {shlex.quote(self._worker_user)} -c {shlex.quote(check_cmd)}"
-            _, _, rc = await self._ssh.run_command(wrapped, timeout=10)
-            return rc == 0
-        return False
+        return rc == 0

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import logging
+import shlex
 import time
 from typing import TYPE_CHECKING
 
@@ -14,7 +15,6 @@ from backend.services.adapters.cli_commands import _CODER_USER
 from backend.services.adapters.cli_wrappers import (
     apply_cli_flags,
     apply_env_vars,
-    wrap_for_user,
     wrap_non_root,
 )
 
@@ -29,7 +29,7 @@ async def detect_changed_files(ssh: CommandExecutor, workspace: str) -> list[str
     """Get list of files changed by the agent (uncommitted + committed on branch)."""
     try:
         cmd = (
-            f"cd {workspace} && ("
+            f"cd {shlex.quote(workspace)} && ("
             f"git diff --name-only HEAD 2>/dev/null; "
             f"git diff --cached --name-only 2>/dev/null; "
             f"git ls-files --others --exclude-standard 2>/dev/null; "
@@ -78,15 +78,17 @@ async def run_cli_task(
     stdout, _, _ = await adapter._run_ssh(write_cmd, 10, log_fn, "write-instruction")
     instruction_file = stdout.strip()
 
+    values = {
+        "workspace": shlex.quote(workspace),
+        "instruction_file": shlex.quote(instruction_file),
+        "session_id": shlex.quote(str(session_id or "")),
+    }
+
     # Choose command: session start, session continuation, or fresh start
     new_session: bool = kwargs.get("new_session", False)  # type: ignore[assignment]
     if session_id and cmds.get("supports_session"):
         if new_session and "task_session_start" in cmds:
-            cmd = str(cmds["task_session_start"]).format(
-                workspace=workspace,
-                instruction_file=instruction_file,
-                session_id=session_id,
-            )
+            cmd = str(cmds["task_session_start"]).format(**values)
             logger.info(
                 "[%s] task session start (session=%s) in %s",
                 adapter._agent,
@@ -94,11 +96,7 @@ async def run_cli_task(
                 workspace,
             )
         elif "task_continue" in cmds:
-            cmd = str(cmds["task_continue"]).format(
-                workspace=workspace,
-                instruction_file=instruction_file,
-                session_id=session_id,
-            )
+            cmd = str(cmds["task_continue"]).format(**values)
             logger.info(
                 "[%s] task continue (session=%s) in %s",
                 adapter._agent,
@@ -106,25 +104,18 @@ async def run_cli_task(
                 workspace,
             )
         else:
-            cmd = str(cmds["task"]).format(workspace=workspace, instruction_file=instruction_file)
+            cmd = str(cmds["task"]).format(**values)
             logger.info("[%s] task start in %s", adapter._agent, workspace)
     else:
-        cmd = str(cmds["task"]).format(workspace=workspace, instruction_file=instruction_file)
+        cmd = str(cmds["task"]).format(**values)
         logger.info("[%s] task start in %s", adapter._agent, workspace)
 
-    # If SSH user is root and agent needs non-root (or worker_user is set), wrap
-    if (adapter._needs_non_root or adapter._worker_user) and adapter._ssh.username == "root":
-        if adapter._worker_user:
-            cmd = wrap_for_user(cmd, workspace, instruction_file, adapter._worker_user)
-        else:
-            cmd = wrap_non_root(cmd, workspace, instruction_file)
+    cmd = apply_cli_flags(cmd, kwargs.get("cli_flags") or {})  # type: ignore[arg-type]
 
-    # Apply extra CLI flags from AgentSettings if provided
-    extra_cli_flags: dict = kwargs.get("cli_flags", {})  # type: ignore[assignment]
-    if extra_cli_flags:
-        cmd = apply_cli_flags(cmd, extra_cli_flags)
+    if adapter._needs_non_root and not adapter._worker_user and adapter._ssh.username == "root":
+        cmd = wrap_non_root(cmd, workspace, instruction_file)
 
-    # Prepend environment variables from AgentSettings if provided
+    # Prepend environment variables if provided
     env_vars: dict = kwargs.get("environment_vars", {})  # type: ignore[assignment]
     if env_vars:
         cmd = apply_env_vars(cmd, env_vars)
@@ -142,11 +133,11 @@ async def run_cli_task(
     )
 
     # Cleanup
-    await adapter._run_ssh(f"rm -f {instruction_file}", 5, log_fn, "cleanup")
+    await adapter._run_ssh(f"rm -f {shlex.quote(instruction_file)}", 5, log_fn, "cleanup")
 
     # Detect files changed — uncommitted, staged, untracked, AND committed on branch
     detect_cmd = (
-        f"cd {workspace} && ("
+        f"cd {shlex.quote(workspace)} && ("
         f"git diff --name-only HEAD 2>/dev/null; "
         f"git diff --cached --name-only 2>/dev/null; "
         f"git ls-files --others --exclude-standard 2>/dev/null; "
@@ -186,17 +177,17 @@ async def close_cli_session(
     user = adapter._worker_user or (_CODER_USER if adapter._needs_non_root else "")
 
     # Determine home directory for session cleanup
-    home = f"/home/{user}" if user and adapter._ssh.username == "root" else "~"
+    home = shlex.quote(f"/home/{user}") if user and adapter._ssh.username == "root" else "~"
 
     # Remove any session lock/pid files that may prevent reuse.
     # Claude stores sessions under ~/.claude/projects/<hash>/.sessions/
     cleanup_cmd = (
-        f"find {home}/.claude -path '*{session_id}*' "
+        f"find {home}/.claude -path {shlex.quote(f'*{session_id}*')} "
         f"\\( -name '*.lock' -o -name '*.pid' \\) "
         f"-delete 2>/dev/null; "
         # Also kill any lingering agent process using this session
-        f"pkill -f 'session-id {session_id}' 2>/dev/null; "
-        f"pkill -f 'resume {session_id}' 2>/dev/null; "
+        f"pkill -f {shlex.quote(f'session-id {session_id}')} 2>/dev/null; "
+        f"pkill -f {shlex.quote(f'resume {session_id}')} 2>/dev/null; "
         f"true"
     )
     try:

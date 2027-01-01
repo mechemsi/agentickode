@@ -14,6 +14,12 @@ from backend.main import app
 from backend.models.readiness import WorkspaceReadiness
 
 
+@pytest.fixture(autouse=True)
+def login_off(monkeypatch):
+    """These tests are about readiness; tests/integration/test_auth_api.py covers the login."""
+    monkeypatch.setattr("backend.config.settings.auth_disabled", True)
+
+
 @pytest.fixture
 def mock_readiness_row():
     """Return a mock WorkspaceReadiness row."""
@@ -105,7 +111,7 @@ class TestReadinessAPI:
             patch("backend.api.servers.readiness.ProjectConfigRepository") as mock_proj_repo_cls,
             patch("backend.api.servers.readiness.WorkspaceReadinessRepository") as mock_repo_cls,
             patch("backend.api.servers.readiness.WorkspaceReadinessService") as mock_svc_cls,
-            patch("backend.api.servers.readiness.executor_for_server"),
+            patch("backend.api.servers.readiness.worker_executor"),
         ):
             mock_srv_repo = mock_srv_repo_cls.return_value
             server = MagicMock(id=1, workspace_root="/workspaces", worker_user="coder")

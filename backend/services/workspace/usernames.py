@@ -30,7 +30,7 @@ import re
 # Matches a single POSIX-safe username. 32 chars is the LOGIN_NAME_MAX
 # minimum guaranteed by ``sysconf(_SC_LOGIN_NAME_MAX)`` on Linux; some
 # systems allow more but accepting beyond that risks downstream breakage.
-_USERNAME_RE = re.compile(r"^[a-z_][a-z0-9_-]{0,31}\$?$")
+_USERNAME_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}\$?")
 
 
 class UsernameError(ValueError):
@@ -46,7 +46,7 @@ def validate_username(name: str, *, field: str = "worker_user") -> str:
     """
     if not isinstance(name, str) or not name:
         raise UsernameError(f"{field} must be a non-empty string")
-    if not _USERNAME_RE.match(name):
+    if not _USERNAME_RE.fullmatch(name):
         raise UsernameError(
             f"{field}={name!r} is not a valid POSIX username (allowed: [a-z_][a-z0-9_-]{{0,31}}$?)"
         )

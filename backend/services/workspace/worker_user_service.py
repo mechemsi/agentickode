@@ -23,6 +23,47 @@ logger = logging.getLogger("agentickode.worker_user")
 _CLI_AGENTS = ["claude", "codex", "aider", "opencode", "gemini", "kimi", "copilot"]
 
 
+_SSH_FILES = [
+    ".ssh/id_ed25519",
+    ".ssh/id_ed25519.pub",
+    ".ssh/id_rsa",
+    ".ssh/id_rsa.pub",
+    ".ssh/known_hosts",
+]
+
+
+def as_user_command(user: str, cmd: str) -> str:
+    return f"runuser -l {shlex.quote(user)} -s /bin/bash -c {shlex.quote(cmd)}"
+
+
+def copy_from_root_command(user: str, files: list[str], *, keep_existing: bool = False) -> str:
+    """Copies files of root to the same place in the home folder of ``user``, those that exist.
+
+    Root only reads. The user writes, so a link in that home folder leads nowhere they cannot go.
+    """
+    names = " ".join(shlex.quote(name) for name in files)
+    # ponytail: sends all of ~/.claude to skip most of it, list what is missing if that gets slow
+    skip = "--skip-old-files " if keep_existing else ""
+    unpack = as_user_command(user, f"umask 077 && tar {skip}-xf - -C ~")
+    return f"(cd /root && ls -d {names} 2>/dev/null | tar -chf - -T -) | {unpack}"
+
+
+def copy_keys_command(user: str) -> str:
+    modes = "chmod 700 ~/.ssh && find ~/.ssh -maxdepth 1 -type f -exec chmod go-rwx {} +"
+    return (
+        f"{copy_from_root_command(user, _SSH_FILES)} && "
+        f"{as_user_command(user, f'mkdir -p ~/.ssh && {modes}')}"
+    )
+
+
+def copy_agent_logins_command(user: str) -> str:
+    """The login of root wins, the user's own settings and sessions stay."""
+    return (
+        f"{copy_from_root_command(user, ['.claude.json'])} && "
+        f"{copy_from_root_command(user, ['.claude'], keep_existing=True)}"
+    )
+
+
 @dataclass
 class WorkerUserInfo:
     exists: bool
@@ -55,11 +96,15 @@ class WorkerUserService:
         and copies config/credentials needed before the install step.
         """
         safe_user = shlex.quote(username)
-        home = f"/home/{username}"
+        home = shlex.quote(f"/home/{username}")
 
         # Create user idempotently
-        create_cmd = f"id -u {safe_user} &>/dev/null || useradd -m -s /bin/bash {safe_user}"
-        _, stderr, rc = await self._ssh.run_command(create_cmd, timeout=15)
+        # Older versions left files of root there. chown -hR changes links, not what they lead to.
+        create_cmd = (
+            f"{{ id -u {safe_user} >/dev/null 2>&1 || useradd -m -s /bin/bash {safe_user}; }} && "
+            f"{{ mkdir -p {home} && chown -hR {safe_user}: {home}; true; }}"
+        )
+        _, stderr, rc = await self._ssh.run_command(create_cmd, timeout=60)
         if rc != 0:
             return WorkerUserInfo(
                 exists=False,
@@ -68,83 +113,67 @@ class WorkerUserService:
                 error=f"Failed to create user: {stderr.strip()}",
             )
 
-        # Prepare user directories and copy config/credentials
-        setup_cmds = [
-            f"mkdir -p {home}/.local/bin",
-            # Copy Claude config + API keys (merge, don't destroy session data)
-            f"cp -fL /root/.claude.json {home}/.claude.json 2>/dev/null || true",
-            f"mkdir -p {home}/.claude",
-            # Use '/.' (not '/*') so hidden files like .credentials.json are copied too.
-            f"cp -rnL /root/.claude/. {home}/.claude/ 2>/dev/null || true",
-            # Copy SSH keys so worker user has same git provider access as root
-            f"mkdir -p {home}/.ssh && chmod 700 {home}/.ssh",
-            f"cp -fL /root/.ssh/id_ed25519 {home}/.ssh/id_ed25519 2>/dev/null || true",
-            f"cp -fL /root/.ssh/id_ed25519.pub {home}/.ssh/id_ed25519.pub 2>/dev/null || true",
-            f"cp -fL /root/.ssh/id_rsa {home}/.ssh/id_rsa 2>/dev/null || true",
-            f"cp -fL /root/.ssh/id_rsa.pub {home}/.ssh/id_rsa.pub 2>/dev/null || true",
-            (
-                f"test -f /root/.ssh/known_hosts && "
-                f"cp -fL /root/.ssh/known_hosts {home}/.ssh/known_hosts 2>/dev/null || true"
-            ),
-            # Copy root's SSH config if present (may have ProxyCommand, etc.)
-            f"cp -fL /root/.ssh/config {home}/.ssh/config 2>/dev/null || true",
-            f"chmod 600 {home}/.ssh/id_* 2>/dev/null || true",
-            f"chmod 600 {home}/.ssh/config 2>/dev/null || true",
-            # Set up basic git config for the worker user
-            (
-                f'runuser -u {safe_user} -- git config --global user.name "agentickode" 2>/dev/null || true'
-            ),
-            (
-                f'runuser -u {safe_user} -- git config --global user.email "agentickode@localhost" 2>/dev/null || true'
-            ),
-            # Persist PATH in .bashrc for interactive shells
-            (
-                f"grep -q '.local/bin' {home}/.bashrc 2>/dev/null || "
-                f"echo 'export PATH=\"$HOME/.local/bin:$PATH\"' >> {home}/.bashrc"
+        env_lines = self._build_env_vars(token_overrides=token_overrides)
+        cred_lines = self._build_git_credentials(token_overrides=token_overrides)
+        for name, lines in ((".agentickode_env", env_lines), (".git-credentials", cred_lines)):
+            if not lines:
+                continue
+            _, stderr, rc = await self._write_private_file(username, name, lines)
+            if rc != 0:
+                return self._environment_error(username, stderr)
+
+        # In .bashrc, so that terminals have them too
+        bashrc = [(".local/bin", 'export PATH="$HOME/.local/bin:$PATH"')]
+        if env_lines:
+            bashrc.append(("agentickode_env", "[ -f ~/.agentickode_env ] && . ~/.agentickode_env"))
+        user_cmds = [
+            "mkdir -p ~/.local/bin",
+            "{ ! command -v git >/dev/null || { git config --global user.name agentickode && "
+            "git config --global user.email agentickode@localhost; }; }",
+            *(
+                f"{{ grep -q {shlex.quote(mark)} ~/.bashrc 2>/dev/null || "
+                f"echo {shlex.quote(line)} >> ~/.bashrc; }}"
+                for mark, line in bashrc
             ),
         ]
-
-        # Write platform env vars (tokens, API URLs) for agent plugins
-        env_lines = self._build_env_vars(token_overrides=token_overrides)
-        if env_lines:
-            env_content = "\\n".join(env_lines)
-            setup_cmds.extend(
-                [
-                    f'printf "{env_content}\\n" > {home}/.agentickode_env',
-                    f"chmod 600 {home}/.agentickode_env",
-                    (
-                        f"grep -q 'agentickode_env' {home}/.bashrc 2>/dev/null || "
-                        f"echo '[ -f ~/.agentickode_env ] && . ~/.agentickode_env' >> {home}/.bashrc"
-                    ),
-                ]
-            )
-
-        # Set up git credential store with all configured provider tokens
-        cred_lines = self._build_git_credentials(token_overrides=token_overrides)
         if cred_lines:
-            cred_content = "\\n".join(cred_lines)
-            setup_cmds.extend(
-                [
-                    f'printf "{cred_content}\\n" > {home}/.git-credentials',
-                    f"chmod 600 {home}/.git-credentials",
-                    f"runuser -u {safe_user} -- git config --global credential.helper store 2>/dev/null || true",
-                ]
-            )
-
-        setup_cmds.append(f"chown -R {safe_user}:{safe_user} {home}")
-
-        setup_script = " && ".join(setup_cmds)
+            user_cmds.append("git config --global credential.helper store")
+        setup_script = " && ".join(
+            [
+                copy_agent_logins_command(username),
+                copy_keys_command(username),
+                # May have ProxyCommand etc.
+                copy_from_root_command(username, [".ssh/config"]),
+                as_user_command(username, " && ".join(user_cmds)),
+            ]
+        )
         _, stderr, rc = await self._ssh.run_command(setup_script, timeout=60)
         if rc != 0:
-            return WorkerUserInfo(
-                exists=True,
-                username=username,
-                agents=[],
-                error=f"Failed to set up user environment: {stderr.strip()}",
-            )
+            return self._environment_error(username, stderr)
 
         agents = await self._check_worker_agents(username)
         return WorkerUserInfo(exists=True, username=username, agents=agents)
+
+    @staticmethod
+    def _environment_error(username: str, stderr: str) -> WorkerUserInfo:
+        return WorkerUserInfo(
+            exists=True,
+            username=username,
+            agents=[],
+            error=f"Failed to set up user environment: {stderr.strip()}",
+        )
+
+    async def _write_private_file(
+        self, username: str, name: str, lines: list[str]
+    ) -> tuple[str, str, int]:
+        """Write tokens over stdin: other users of the server can read command lines.
+
+        An old file is removed first, so the new one never keeps a wider mode.
+        """
+        cmd = f"rm -f ~/{name} && umask 077 && set -C && cat > ~/{name}"
+        return await self._ssh.run_command(
+            as_user_command(username, cmd), timeout=15, stdin="\n".join(lines) + "\n"
+        )
 
     async def check_status(self, username: str = "coder") -> WorkerUserInfo:
         """Check if user exists and has binaries."""
@@ -157,10 +186,14 @@ class WorkerUserService:
 
     async def set_password(self, username: str, password: str) -> WorkerUserInfo:
         """Set the OS password for an existing worker user via chpasswd."""
-        safe_user = shlex.quote(username)
-        safe_pass = shlex.quote(password)
-        cmd = f"echo {safe_user}:{safe_pass} | chpasswd"
-        _, stderr, rc = await self._ssh.run_command(cmd, timeout=15)
+        if "\n" in password or "\r" in password:  # chpasswd reads one account per line
+            return WorkerUserInfo(
+                exists=True, username=username, agents=[], error="A password must be one line."
+            )
+        # On stdin: commands are visible in the process list and end up in errors and logs.
+        _, stderr, rc = await self._ssh.run_command(
+            "chpasswd", timeout=15, stdin=f"{username}:{password}\n"
+        )
         if rc != 0:
             return WorkerUserInfo(
                 exists=True,
@@ -247,7 +280,8 @@ class WorkerUserService:
         safe_user = shlex.quote(username)
         found: list[str] = []
         for agent in _CLI_AGENTS:
-            cmd = f"runuser -u {safe_user} -- bash -c 'export PATH={shlex.quote(user_path)} && command -v {agent}'"
+            inner = f"export PATH={shlex.quote(user_path)} && command -v {agent}"
+            cmd = f"runuser -u {safe_user} -- bash -c {shlex.quote(inner)}"
             _, _, rc = await self._ssh.run_command(cmd, timeout=10)
             if rc == 0:
                 found.append(agent)

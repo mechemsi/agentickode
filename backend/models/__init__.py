@@ -9,6 +9,7 @@ from backend.models.agents import (
     NotificationSource,
     ScheduledTask,
 )
+from backend.models.auth import AdminAccount, AuthToken
 from backend.models.base import Base
 from backend.models.chat import ChatSession
 from backend.models.episodes import Episode
@@ -28,11 +29,13 @@ from backend.models.settings import AppSetting
 from backend.models.webhooks import WebhookCallback
 
 __all__ = [
+    "AdminAccount",
     "AgentInvocation",
     "AgentLoopExecution",
     "AgentPolicy",
     "AgentSettings",
     "AppSetting",
+    "AuthToken",
     "Base",
     "ChatSession",
     "CliSession",

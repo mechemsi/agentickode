@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from backend.models import ProjectConfig
+from backend.models import AgentSettings, ProjectConfig
 from backend.services.adapters.cli_adapter import CLIAdapter
 from backend.services.workspace.usernames import UsernameError
 from backend.worker.steps.agent_step import run_agent_step
@@ -318,3 +318,27 @@ class TestAgentStep:
         # Adapter state must not have been mutated.
         assert adapter.worker_user == "coder"
         adapter.generate.assert_not_called()
+
+    async def test_flags_of_the_agent_settings_are_used_and_the_step_wins(
+        self, db_session, mock_services, make_task_run
+    ):
+        db_session.add(
+            ProjectConfig(
+                project_id="proj-flags", project_slug="flags", repo_owner="o", repo_name="r"
+            )
+        )
+        run = make_task_run(project_id="proj-flags")
+        db_session.add(run)
+        await db_session.commit()
+        adapter = MagicMock(provider_name="agent/claude", generate=AsyncMock(return_value="ok"))
+        resolved = _make_resolved(adapter)
+        resolved.agent_settings = AgentSettings(cli_flags={"--model": "opus", "--debug": ""})
+        mock_services.agent_resolver.resolve_agent = AsyncMock(return_value=resolved)
+
+        step = {"params": {"prompt": "go"}}
+        await run_agent_step(run, db_session, mock_services, step)
+        assert adapter.generate.call_args.kwargs["cli_flags"] == {"--model": "opus", "--debug": ""}
+
+        step["cli_flags"] = {"--model": "haiku"}
+        await run_agent_step(run, db_session, mock_services, step)
+        assert adapter.generate.call_args.kwargs["cli_flags"] == {"--model": "haiku", "--debug": ""}

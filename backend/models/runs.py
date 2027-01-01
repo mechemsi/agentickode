@@ -10,18 +10,24 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     Text,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from backend.models.base import Base
+from backend.services.auth.terminal_request import is_terminal_request
 
 
 class TaskRun(Base):
     __tablename__ = "task_runs"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
+    # What the token of a terminal made never runs on the local server, also not later
+    from_terminal = Column(
+        Boolean, nullable=False, default=lambda: is_terminal_request.get(), server_default=false()
+    )
     run_type = Column(Text, nullable=False, default="ai_task")
     task_id = Column(Text, nullable=False)
     project_id = Column(

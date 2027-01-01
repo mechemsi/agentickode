@@ -38,7 +38,9 @@ class WorkspaceServer(Base):
     worker_user = Column(Text, nullable=True)
     worker_user_status = Column(Text, nullable=True)
     worker_user_error = Column(Text, nullable=True)
+    # Only values from before 0.7.0 that could not be encrypted yet; nothing new goes here
     worker_user_password = Column(Text, nullable=True)
+    worker_user_password_enc = Column(Text, nullable=True)
     max_concurrent_tasks = Column(Integer, nullable=False, server_default="1")
     setup_log = Column(JSONB, nullable=True)
     server_group_id = Column(

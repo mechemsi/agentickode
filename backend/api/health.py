@@ -7,13 +7,14 @@
 import asyncio
 import time
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
 from backend.database import get_db
 from backend.repositories.ollama_server_repo import OllamaServerRepository
 from backend.repositories.task_run_repo import TaskRunRepository
+from backend.services.auth.access import is_logged_in
 from backend.services.http_client import get_http_client
 from backend.services.openhands_service import OpenHandsService
 from backend.services.queue_service import queue_service
@@ -46,7 +47,8 @@ async def _check_ollama_server(url: str) -> bool:
 
 
 @router.get("/health")
-async def health(db: AsyncSession = Depends(get_db)):
+async def health(request: Request, db: AsyncSession = Depends(get_db)):
+    """Open to monitors, but the details only to those logged in."""
     repo = TaskRunRepository(db)
     ollama_repo = OllamaServerRepository(db)
 
@@ -76,10 +78,13 @@ async def health(db: AsyncSession = Depends(get_db)):
         services.append(await _check_service("openhands", openhands.is_healthy))
 
     all_ok = all(s["status"] in ("ok", "not_configured") for s in services)
+    status = "ok" if all_ok else "degraded"
+    if not await is_logged_in(request):
+        return {"status": status}
     active = await repo.get_active_count()
 
     return {
-        "status": "ok" if all_ok else "degraded",
+        "status": status,
         "services": services,
         "worker_running": True,
         "active_runs": active,

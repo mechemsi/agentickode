@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import logging
 import re
+import shlex
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
 import httpx
 
 from backend.config import settings
+from backend.services.command_values import validate_git_url
 
 if TYPE_CHECKING:
     from backend.services.workspace.command_executor import CommandExecutor
@@ -78,10 +80,11 @@ async def get_default_branch_via_ssh(
     default branch name without cloning.
 
     Raises:
+        ValueError: if ``git_url`` is not a repository URL.
         RuntimeError: if the command fails or the output cannot be parsed.
     """
     stdout, stderr, rc = await ssh.run_command(
-        f"git ls-remote --symref {git_url} HEAD",
+        f"git ls-remote --symref -- {shlex.quote(validate_git_url(git_url))} HEAD",
         timeout=15,
     )
     if rc != 0:

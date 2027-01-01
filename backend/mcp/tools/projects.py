@@ -8,22 +8,48 @@ from __future__ import annotations
 
 import os
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from fastmcp import Context
+from fastmcp.server.dependencies import get_http_request
+
+from backend.services.auth.access import ACCEPTED_TOKEN
+from backend.services.auth.internal_token import internal_auth_headers
 
 _BASE_URL = os.environ.get("AGENTICKODE_URL", "http://localhost:8000")
+
+# The token of the user, when the MCP server runs on its own and not behind AuthGate
+standalone_token: str | None = None
+
+
+def _auth_headers() -> dict[str, str]:
+    """The token that opened this request, so that a tool opens no more than it does.
+
+    Only a login gets the internal token. Outside a request of AuthGate this raises.
+    """
+    if standalone_token is not None:
+        return {"Authorization": f"Bearer {standalone_token}"} if standalone_token else {}
+    token = get_http_request().scope[ACCEPTED_TOKEN]
+    return {"Authorization": f"Bearer {token}"} if token else internal_auth_headers()
 
 
 async def _api(ctx: Context, method: str, path: str, **kwargs) -> Any:
     """Call the platform REST API."""
     url = f"{_BASE_URL}/api{path}"
-    async with httpx.AsyncClient(timeout=30) as client:
+    async with httpx.AsyncClient(timeout=30, headers=_auth_headers()) as client:
         resp = await getattr(client, method)(url, **kwargs)
         resp.raise_for_status()
         if resp.status_code == 204:
             return {"status": "ok"}
         return resp.json()
+
+
+def url_part(value: str) -> str:
+    """Quote an id, so that it cannot lead to another endpoint."""
+    if value in ("", ".", ".."):
+        raise ValueError(f"{value!r} is not an id")
+    return quote(value, safe="")
 
 
 async def list_projects(ctx: Context, status: str | None = None) -> list:
@@ -36,7 +62,7 @@ async def list_projects(ctx: Context, status: str | None = None) -> list:
 
 async def get_project(ctx: Context, project_id: str) -> dict:
     """Get detailed information about a project including config and recent runs."""
-    return await _api(ctx, "get", f"/projects/{project_id}")
+    return await _api(ctx, "get", f"/projects/{url_part(project_id)}")
 
 
 async def create_project(
@@ -85,7 +111,7 @@ async def update_project(
         ac["episode_config"] = json.loads(episode_config)
     if ac:
         body["autonomy_config"] = ac
-    return await _api(ctx, "put", f"/projects/{project_id}", json=body)
+    return await _api(ctx, "put", f"/projects/{url_part(project_id)}", json=body)
 
 
 async def create_run(

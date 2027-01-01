@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from fastmcp import Context
 
-from backend.mcp.tools.projects import _api
+from backend.mcp.tools.projects import _api, url_part
 
 
 async def list_servers(ctx: Context) -> list:
@@ -73,7 +73,7 @@ async def configure_agent(
         body["default_timeout"] = timeout
     if enabled is not None:
         body["enabled"] = enabled
-    return await _api(ctx, "put", f"/agents/{agent_name}", json=body)
+    return await _api(ctx, "put", f"/agents/{url_part(agent_name)}", json=body)
 
 
 async def get_analytics(ctx: Context, period: str = "7d") -> dict:

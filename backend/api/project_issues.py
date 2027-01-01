@@ -5,7 +5,6 @@
 """Endpoint for fetching issues from a project's git provider."""
 
 import contextlib
-import json
 import logging
 
 import httpx
@@ -17,7 +16,6 @@ from backend.schemas.projects import GitIssueOut
 from backend.services.encryption import decrypt_value
 from backend.services.git.protocol import get_git_provider
 from backend.services.http_client import get_http_client
-from backend.services.workspace.command_executor import CommandExecutor
 
 from .projects import _get_repo
 
@@ -76,27 +74,6 @@ def _parse_issues(provider: str, raw: list[dict]) -> list[dict]:
             }
         )
     return issues
-
-
-async def _fetch_issues_via_ssh(ssh: CommandExecutor, provider: str, repo_path: str) -> list[dict]:
-    """Fetch issues by running curl on the workspace server."""
-    url, headers, params = _build_api_url(provider, repo_path)
-
-    # Build curl command
-    query = "&".join(f"{k}={v}" for k, v in params.items())
-    full_url = f"{url}?{query}" if query else url
-
-    header_args = " ".join(f'-H "{k}: {v}"' for k, v in headers.items())
-    cmd = f"curl -sf {header_args} '{full_url}'"
-
-    stdout, stderr, rc = await ssh.run_command(cmd, timeout=30)
-    if rc != 0:
-        raise RuntimeError(f"curl failed (rc={rc}): {stderr.strip()}")
-
-    raw = json.loads(stdout)
-    if not isinstance(raw, list):
-        raw = raw.get("values", raw.get("issues", []))
-    return _parse_issues(provider, raw)
 
 
 @router.get("/projects/{project_id:path}/issues", response_model=list[GitIssueOut])

@@ -73,11 +73,13 @@ async def db_session(db_engine) -> AsyncGenerator[AsyncSession, None]:
 
 
 @pytest.fixture()
-async def client(db_engine) -> AsyncGenerator[AsyncClient, None]:
+async def client(db_engine, monkeypatch) -> AsyncGenerator[AsyncClient, None]:
     """HTTP test client with the FastAPI app, using in-memory DB.
 
-    Patches `get_db` to use the test database and disables the worker.
+    Patches `get_db` to use the test database, disables the worker and switches the
+    login off; tests/integration/test_auth_api.py tests the app with the login on.
     """
+    monkeypatch.setattr("backend.config.settings.auth_disabled", True)
     session_factory = async_sessionmaker(db_engine, class_=AsyncSession, expire_on_commit=False)
 
     async def _override_get_db():

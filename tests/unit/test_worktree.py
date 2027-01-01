@@ -144,27 +144,6 @@ class TestWorktreeManagerCreate:
         with pytest.raises(RuntimeError, match="git worktree add failed"):
             await mgr.create(paths)
 
-    async def test_chowns_parent_when_worker_user_set(self):
-        ex = AsyncMock()
-        ex.run_command = AsyncMock(
-            side_effect=[
-                ("", "", 1),  # test -d
-                ("", "", 0),  # mkdir -p
-                ("", "", 0),  # chown
-                ("", "", 0),  # git worktree add
-            ]
-        )
-        mgr = WorktreeManager(ex, worker_user="coder")
-        paths = WorktreePaths(
-            branch="run/1-1",
-            worktree_dir="/srv/foo/.worktrees/run-1-1",
-            project_root="/srv/foo",
-        )
-        await mgr.create(paths)
-        chown_call = ex.run_command.call_args_list[2].args[0]
-        assert chown_call.startswith("chown coder:coder")
-        assert "/srv/foo/.worktrees" in chown_call
-
 
 class TestWorktreeManagerRemove:
     async def test_runs_remove_then_branch_delete(self):
@@ -255,7 +234,7 @@ class TestWorkspaceSetupFinalizationRoundTrip:
                 new=AsyncMock(return_value=server),
             ),
             patch(
-                "backend.worker.phases.workspace_setup.executor_for_server",
+                "backend.services.workspace.worker_executor.executor_for_server",
                 return_value=ssh,
             ),
             patch("backend.worker.phases.workspace_setup.RemoteGitOps") as mock_git_cls,

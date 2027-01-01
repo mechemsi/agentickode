@@ -17,8 +17,11 @@ Usage:
 
 from __future__ import annotations
 
+import os
+
 from fastmcp import FastMCP
 
+from backend.mcp.tools import projects
 from backend.mcp.tools.admin import (
     add_server,
     configure_agent,
@@ -81,6 +84,7 @@ from backend.mcp.tools.workspace import (
     read_workspace_file,
     run_workspace_command,
 )
+from backend.services.auth.internal_token import AGENT_TOKEN_ENV
 
 # Create the MCP server
 mcp = FastMCP(
@@ -175,4 +179,6 @@ def get_mcp_app():
 
 
 if __name__ == "__main__":
+    # On its own this is a client like any other: it calls the API with the user's token.
+    projects.standalone_token = os.environ.get(AGENT_TOKEN_ENV, "")
     mcp.run()

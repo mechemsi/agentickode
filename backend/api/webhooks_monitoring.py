@@ -15,6 +15,8 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api._pr_webhook_helpers import read_checked_body
+from backend.config import settings
 from backend.database import get_db
 from backend.models.agents import MonitoringRule
 from backend.repositories.monitoring_rule_repo import MonitoringRuleRepository
@@ -28,6 +30,12 @@ from backend.services.monitoring.payload_parsers import (
 )
 from backend.services.monitoring.severity import meets_threshold
 from backend.services.run_factory import create_task_run
+from backend.services.webhook_providers import (
+    check_datadog,
+    check_grafana,
+    check_pagerduty,
+    check_sentry,
+)
 
 logger = logging.getLogger("agentickode.webhooks.monitoring")
 router = APIRouter(tags=["webhooks-monitoring"])
@@ -82,6 +90,7 @@ async def _dispatch_monitoring_event(
                 "project_hint": event.project_hint,
             },
         )
+        run.from_terminal = rule.from_terminal
         db.add(run)
         await db.flush()
         created_runs.append(run.id)
@@ -120,7 +129,9 @@ async def sentry_webhook(
     project_repo: ProjectConfigRepository = Depends(_get_project_repo),
 ):
     """Receive Sentry issue/event alert webhooks."""
-    body = await request.json()
+    body = await read_checked_body(
+        request, settings.sentry_webhook_secret, "SENTRY_WEBHOOK_SECRET", check_sentry
+    )
     event = parse_sentry_payload(body)
     return await _dispatch_monitoring_event(event, db, monitoring_repo, project_repo)
 
@@ -133,7 +144,9 @@ async def datadog_webhook(
     project_repo: ProjectConfigRepository = Depends(_get_project_repo),
 ):
     """Receive Datadog webhook notifications."""
-    body = await request.json()
+    body = await read_checked_body(
+        request, settings.datadog_webhook_secret, "DATADOG_WEBHOOK_SECRET", check_datadog
+    )
     event = parse_datadog_payload(body)
     return await _dispatch_monitoring_event(event, db, monitoring_repo, project_repo)
 
@@ -146,7 +159,9 @@ async def grafana_webhook(
     project_repo: ProjectConfigRepository = Depends(_get_project_repo),
 ):
     """Receive Grafana unified alerting webhooks."""
-    body = await request.json()
+    body = await read_checked_body(
+        request, settings.grafana_webhook_secret, "GRAFANA_WEBHOOK_SECRET", check_grafana
+    )
     event = parse_grafana_payload(body)
     return await _dispatch_monitoring_event(event, db, monitoring_repo, project_repo)
 
@@ -159,6 +174,8 @@ async def pagerduty_webhook(
     project_repo: ProjectConfigRepository = Depends(_get_project_repo),
 ):
     """Receive PagerDuty v3 webhook events."""
-    body = await request.json()
+    body = await read_checked_body(
+        request, settings.pagerduty_webhook_secret, "PAGERDUTY_WEBHOOK_SECRET", check_pagerduty
+    )
     event = parse_pagerduty_payload(body)
     return await _dispatch_monitoring_event(event, db, monitoring_repo, project_repo)

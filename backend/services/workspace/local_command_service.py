@@ -13,6 +13,7 @@ import shlex
 import time
 from collections.abc import AsyncIterator
 
+from backend.services.auth.terminal_request import refuse_to_terminals
 from backend.services.workspace.ssh_service import SSHTestResult
 
 logger = logging.getLogger("agentickode.local_cmd")
@@ -27,21 +28,28 @@ class LocalCommandService:
     """Execute commands locally via asyncio subprocess (no SSH)."""
 
     def __init__(self) -> None:
+        # These commands run as the backend, usually root
+        refuse_to_terminals("commands on the local server")
         self.hostname = "localhost"
         self.port = 0  # parity with SSHService (no real port for local execution)
         self.username = os.environ.get("USER", "root")
 
-    async def run_command(self, cmd: str, timeout: int = 30) -> tuple[str, str, int]:
+    async def run_command(
+        self, cmd: str, timeout: int = 30, *, stdin: str | None = None
+    ) -> tuple[str, str, int]:
         """Run a command locally. Returns (stdout, stderr, exit_code)."""
         wrapped = f'export PATH="{_EXTRA_PATH}:$PATH" && {cmd}'
         start = time.monotonic()
         try:
             proc = await asyncio.create_subprocess_shell(
                 wrapped,
+                stdin=asyncio.subprocess.PIPE if stdin is not None else None,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+            stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                proc.communicate(stdin.encode() if stdin is not None else None), timeout=timeout
+            )
             return (
                 stdout_bytes.decode(errors="replace"),
                 stderr_bytes.decode(errors="replace"),
@@ -82,10 +90,10 @@ class LocalCommandService:
     async def fire_and_forget(self, cmd: str, timeout: int = 15) -> None:
         """Start a background command without waiting for completion."""
         wrapped = f'export PATH="{_EXTRA_PATH}:$PATH" && {cmd}'
-        detach_cmd = (
-            f"bash -c 'nohup setsid bash -c {shlex.quote(wrapped)} "
-            f"</dev/null >/dev/null 2>&1 & exit 0'"
+        detached = (
+            f"nohup setsid bash -c {shlex.quote(wrapped)} </dev/null >/dev/null 2>&1 & exit 0"
         )
+        detach_cmd = f"bash -c {shlex.quote(detached)}"
         proc = await asyncio.create_subprocess_shell(
             detach_cmd,
             stdout=asyncio.subprocess.DEVNULL,

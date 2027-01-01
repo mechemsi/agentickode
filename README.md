@@ -179,7 +179,7 @@ AgenticKode runs AI agents on **remote workspace servers** — dedicated machine
 - **Multi-workspace assignment**: Assign multiple servers to a project with automatic load balancing
 - **Server groups**: Organize workspace servers into logical groups for easier management
 - **Parallel runs**: Run multiple tasks concurrently across different workspaces for the same project
-- **Worker user isolation**: Code execution runs under a non-root user for security
+- **Worker user isolation**: Agents, git and scripts work in project folders as a non-root user, when the server has a worker user
 - **Agent discovery & sync**: AgenticKode finds and manages installed agents on your servers
 - **SSH terminal bridge**: Jump into any server from the UI via xterm.js with user selection
 - **Docker management**: Monitor and manage Docker containers on workspace servers
@@ -355,20 +355,84 @@ cp .env.example .env
 # Edit .env with your git provider tokens and agent URLs
 
 # Start AgenticKode
-docker compose -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.dev.yml -f docker-compose.fallback.yml up -d
+
+# Show the admin password made at the first start (none if you set ADMIN_PASSWORD)
+docker compose -f docker-compose.dev.yml logs backend | grep "Admin password"
 ```
+
+### Runs on the local server: root or a worker user
+
+The server `platform` is the backend container itself. Without a worker user its runs work there as root:
+
+- The agent can read the settings, keys and database of AgenticKode, and through the Docker socket of the
+  compose file it can control the machine.
+- Claude Code [refuses](https://code.claude.com/docs/en/permission-modes) `--dangerously-skip-permissions` as root,
+  and `implement` runs use that flag. Those runs fail. `pr-review` runs do not use it.
+
+To run as a worker user instead, log in, make a token in Settings > Access, and create the user:
+
+```bash
+export AGENTICKODE_TOKEN=...   # the token
+# Shows the id of "platform", 1 in a new installation
+curl -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8222/api/workspace-servers
+# Creates the user "coder" on server 1, copies the git key and the Claude login of root to it
+curl -X POST -H "Authorization: Bearer $AGENTICKODE_TOKEN" \
+  http://localhost:8222/api/workspace-servers/1/worker-user/setup
+```
+
+Without a body the command always sets the worker user to `coder`. For another name, add
+`-H "Content-Type: application/json" -d '{"username":"NAME"}'` to it.
+
+The answer has to say `"success":true`. Do it again whenever the backend container was made anew, for example
+after an update: the user lives in the container and is gone with it, and runs stop with "cannot run as the
+worker user" until then. There is no button for this on the local server yet. Agents other than Claude
+Code need their own login as that user.
 
 ### Access
 
 | Service | URL |
 |---------|-----|
 | **UI** | http://localhost:5173 |
-| **API** | http://localhost:8000 |
-| **API Docs** | http://localhost:8000/docs |
+| **API** | http://localhost:8222 |
+| **API Docs** | http://localhost:8222/docs |
+
+Both ports answer only on the machine AgenticKode runs on. Set `BIND_ADDRESS` to change that.
+
+### Login and API tokens
+
+One admin password protects the UI, the API, the terminals and the MCP server. Scripts, the command
+line tool and MCP clients use an API token from Settings > Access instead:
+
+```bash
+curl -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8222/api/projects
+claude mcp add agentickode --transport sse http://localhost:8222/mcp/sse \
+  --header 'Authorization: Bearer ${AGENTICKODE_TOKEN}'
+```
+
+A login or token that ends also ends its open terminals, log streams and MCP connections, within
+30 seconds.
+
+A terminal or chat that AgenticKode starts gets a token of its own, so that its agent can use the API.
+That token runs no commands and starts no runs on the local server, changes no servers or agents, and
+changes nothing in a project but its autonomy settings. Runs, schedules and rules made with it fail if their
+project has only the local server by the time they start. It is not a full security boundary:
+
+- Without a run-as user (`PLATFORM_USER`) the agent runs as the same user as the backend, root in the
+  container, and can read whatever the backend can.
+- With one, runs of projects on the local server work as that user too. They share it with the terminals,
+  so give projects you do not trust a workspace server of their own.
+- It runs commands on your other servers as the SSH user you entered for them. If that is root, or if
+  `PLATFORM_SSH_HOST` is set, the agent gets root there.
+
+Open without a login: the inbound webhooks that have their secret set, and `/api/health`, which
+then tells only the status. Forgot the password? Set `ADMIN_PASSWORD` in `.env` and run
+`docker compose up -d backend` with your compose files; every browser has to log in again, and all API tokens are removed.
 
 ### First Run
 
 1. **Add a workspace server** — Go to Servers, add your remote machine's SSH details
+   or use the local one, see [root or a worker user](#runs-on-the-local-server-root-or-a-worker-user)
 2. **Create a project** — Add your repo URL and git provider credentials
 3. **Create a run** — Pick a project, describe the task (or connect webhooks for automatic triggering)
 4. **Watch it work** — Follow the live workflow, review the plan, approve the PR
@@ -383,6 +447,11 @@ docker compose -f docker-compose.dev.yml up -d
 
 | Variable | Description | Default |
 |----------|-------------|---------|
+| `ADMIN_PASSWORD` | Password of the login, at least 12 characters. Empty: one is made at the first start and shown once in the backend log | - |
+| `AUTH_DISABLED` | `true` switches the login off. Whoever reaches the API can then run commands on your servers | `false` |
+| `BIND_ADDRESS` | Address the ports 5173 and 8222 answer on | `127.0.0.1` |
+| `CORS_ORIGINS` | Other sites whose pages may call the API, comma separated | - |
+| `TRUSTED_PROXIES` | Proxies whose `X-Forwarded-For` is believed, names or addresses, comma separated. The login limit counts per address | `frontend` |
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql+asyncpg://agentickode:agentickode@postgres:5432/agentickode` |
 | `OLLAMA_URL` | Ollama server URL | `http://localhost:11434` |
 | `OPENHANDS_URL` | OpenHands server URL | `http://localhost:3000` |
@@ -392,7 +461,7 @@ docker compose -f docker-compose.dev.yml up -d
 | `GITLAB_TOKEN` | GitLab personal access token | — |
 | `MAX_CONCURRENT_RUNS` | Max parallel workflow runs | `3` |
 | `APPROVAL_TIMEOUT_HOURS` | Hours before approval times out | `24` |
-| `ENCRYPTION_KEY` | AES key for backup encryption | — |
+| `ENCRYPTION_KEY` | Key for stored secrets, git tokens and worker user passwords. Empty: they are unreadable after a restart. How to make one: `.env.example` | - |
 
 See [`.env.example`](.env.example) for the full list.
 
@@ -482,7 +551,7 @@ agentickode/
 - [ ] Multi-tenant support with team permissions
 - [ ] Built-in code review with inline commenting
 - [ ] Mobile-responsive UI
-- [ ] API key authentication for external integrations
+- [x] Login, and API tokens for external integrations
 
 ## Contributing
 

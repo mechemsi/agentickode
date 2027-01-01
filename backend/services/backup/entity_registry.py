@@ -74,8 +74,9 @@ ENTITY_CONFIGS: dict[str, EntityConfig] = {
             "worker_user_status",
             "worker_user_error",
             "setup_log",
+            "worker_user_password",
+            "worker_user_password_enc",
         },
-        secret_fields=(SecretField("worker_user_password"),),
     ),
     "ollama_servers": EntityConfig(
         model=OllamaServer,

@@ -23,7 +23,7 @@ Manage workspace servers on the AgenticKode platform.
 ### List Servers
 
 ```bash
-curl -s http://localhost:8000/api/workspace-servers | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/workspace-servers | python3 -c "
 import json, sys
 servers = json.load(sys.stdin)
 if not servers:
@@ -39,7 +39,7 @@ else:
 ### Server Detail
 
 ```bash
-curl -s http://localhost:8000/api/workspace-servers/<SERVER_ID> | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/workspace-servers/<SERVER_ID> | python3 -c "
 import json, sys
 s = json.load(sys.stdin)
 print(f'Server: {s[\"name\"]} (#{s[\"id\"]})')
@@ -60,7 +60,7 @@ if s.get('agents'):
 ### Test Connectivity
 
 ```bash
-curl -s -X POST http://localhost:8000/api/workspace-servers/<SERVER_ID>/test | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" -X POST http://localhost:8000/api/workspace-servers/<SERVER_ID>/test | python3 -c "
 import json, sys
 r = json.load(sys.stdin)
 if r.get('success'):
@@ -74,7 +74,7 @@ else:
 ### Platform Health
 
 ```bash
-curl -s http://localhost:8000/api/health | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/health | python3 -c "
 import json, sys
 h = json.load(sys.stdin)
 print(f'Platform Health: {h.get(\"status\", \"unknown\")}')
@@ -92,7 +92,7 @@ for k, v in h.items():
 ### List Server Sessions
 
 ```bash
-curl -s http://localhost:8000/api/workspace-servers/<SERVER_ID>/sessions | python3 -c "
+curl -s -H "Authorization: Bearer $AGENTICKODE_TOKEN" http://localhost:8000/api/workspace-servers/<SERVER_ID>/sessions | python3 -c "
 import json, sys
 sessions = json.load(sys.stdin)
 for s in sessions:

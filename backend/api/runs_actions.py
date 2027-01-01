@@ -14,6 +14,7 @@ from backend.database import get_db
 from backend.models import ProjectConfig
 from backend.repositories.task_run_repo import TaskRunRepository
 from backend.schemas import RejectRequest, TerminalActionRequest
+from backend.services.auth.local_runs import refuse_local_runs_to_terminals
 
 logger = logging.getLogger("agentickode.runs")
 router = APIRouter(tags=["runs"])
@@ -25,6 +26,7 @@ async def approve_run(run_id: int, db: AsyncSession = Depends(get_db)):
     run = await repo.get_by_id(run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    await refuse_local_runs_to_terminals(db, run.project_id, run.workspace_server_id)
     if run.status != "awaiting_approval":
         raise HTTPException(400, f"Run is {run.status}, not awaiting_approval")
     run.approved = True
@@ -60,6 +62,7 @@ async def retry_run(run_id: int, db: AsyncSession = Depends(get_db)):
     run = await repo.get_by_id(run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    await refuse_local_runs_to_terminals(db, run.project_id, run.workspace_server_id)
     if run.status not in ("failed", "cancelled", "timeout"):
         raise HTTPException(400, f"Can only retry failed/cancelled/timeout runs, got {run.status}")
     run.status = "pending"
@@ -81,6 +84,7 @@ async def restart_run(run_id: int, db: AsyncSession = Depends(get_db)):
     run = await repo.get_by_id(run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    await refuse_local_runs_to_terminals(db, run.project_id, run.workspace_server_id)
     if run.status in ("pending", "running"):
         raise HTTPException(400, f"Run is {run.status}, cancel it first")
 
@@ -145,6 +149,7 @@ async def run_terminal_action(
     run = await repo.get_by_id(run_id)
     if not run:
         raise HTTPException(404, "Run not found")
+    await refuse_local_runs_to_terminals(db, run.project_id, run.workspace_server_id)
     if run.status not in TERMINAL_ELIGIBLE_STATUSES:
         raise HTTPException(400, f"Run is {run.status}, not eligible for terminal action")
     if body.action not in ("continue", "pause", "complete"):

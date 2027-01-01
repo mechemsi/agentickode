@@ -274,7 +274,7 @@ function AgentCard({ agent, onSaved }: AgentCardProps) {
           <div>
             <label className="block text-xs text-gray-400 mb-1.5">CLI Flags</label>
             <p className="text-xs text-gray-600 mb-2">
-              Extra flags appended to every command (e.g. <code className="text-gray-500">--model</code>, <code className="text-gray-500">opus</code>)
+              Extra flags added when a run starts the agent; leave the value empty for a flag without one (e.g. <code className="text-gray-500">--model</code>, <code className="text-gray-500">opus</code>)
             </p>
             <KVEditor entries={cliFlags} onChange={setCliFlags} />
           </div>

@@ -38,6 +38,7 @@ class SessionRecoveryService:
     def __init__(self, ssh: CommandExecutor, workspace: str):
         self._ssh = ssh
         self._workspace = workspace
+        self._process_pattern = shlex.quote(f"claude.*{workspace}")
 
     async def is_agent_alive(self, episode_num: int) -> bool:
         """Check if the agent process is still running.
@@ -58,7 +59,7 @@ class SessionRecoveryService:
 
         # Check if claude process is running for this workspace
         stdout, _, rc = await self._ssh.run_command(
-            f"pgrep -f 'claude.*{ws}' 2>/dev/null | head -1",
+            f"pgrep -f {self._process_pattern} 2>/dev/null | head -1",
             timeout=10,
         )
         return rc == 0 and bool(stdout.strip())
@@ -105,9 +106,8 @@ class SessionRecoveryService:
 
     async def check_for_orphaned_process(self) -> bool:
         """Check if there's an orphaned claude process for this workspace."""
-        ws = shlex.quote(self._workspace)
         stdout, _, _rc = await self._ssh.run_command(
-            f"pgrep -f 'claude.*{ws}' 2>/dev/null | wc -l",
+            f"pgrep -f {self._process_pattern} 2>/dev/null | wc -l",
             timeout=10,
         )
         try:
@@ -118,9 +118,8 @@ class SessionRecoveryService:
 
     async def kill_orphaned_process(self) -> None:
         """Kill any orphaned claude processes for this workspace."""
-        ws = shlex.quote(self._workspace)
         await self._ssh.run_command(
-            f"pkill -f 'claude.*{ws}' 2>/dev/null || true",
+            f"pkill -f {self._process_pattern} 2>/dev/null || true",
             timeout=10,
         )
         logger.info("Killed orphaned claude processes for %s", self._workspace)
