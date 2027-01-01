@@ -25,6 +25,7 @@ from backend.models import AgentLoopExecution, TaskRun
 from backend.models.servers import WorkspaceServer
 from backend.services.auth.internal_token import internal_auth_headers
 from backend.services.auth.local_runs import refuse_local_runs_to_terminals
+from backend.services.auth.terminal_request import is_terminal_request
 from backend.services.workspace.command_executor import CommandExecutor
 from backend.worker.phases._helpers import get_ssh_for_run
 
@@ -205,6 +206,7 @@ async def create_run_and_wait(req: RunAndWaitRequest):
                 "project_id": req.project_id,
                 "title": req.title,
                 "description": req.description,
+                "from_terminal": is_terminal_request.get(),
                 **({"execution_mode": req.execution_mode} if req.execution_mode else {}),
             },
         )

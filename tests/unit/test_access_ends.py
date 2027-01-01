@@ -70,7 +70,8 @@ class TestChildProcesses:
 
         async def shell(command, env=None, **_):
             given.update(env or {})
-            return SimpleNamespace(returncode=1, communicate=AsyncMock(return_value=(b"", b"")))
+            communicate = AsyncMock(return_value=(b"", b""))
+            return SimpleNamespace(returncode=1, communicate=communicate, wait=AsyncMock())
 
         monkeypatch.setattr("asyncio.create_subprocess_shell", shell)
         monkeypatch.setattr(settings, "auth_disabled", True)
@@ -380,3 +381,9 @@ async def test_mcp_ids_stay_one_part_of_the_url(monkeypatch, call):
     assert "/..%2Fauth%2Ftokens%3Fa%3D1%23b" in paths[0]
     with pytest.raises(ValueError, match="not an id"):
         await call("..")
+
+
+def test_the_mcp_server_on_its_own_sends_no_empty_token(monkeypatch):
+    """With AUTH_DISABLED there is none, and "Bearer " alone is no header that can be sent."""
+    monkeypatch.setattr(projects, "standalone_token", "")
+    assert projects._auth_headers() == {}

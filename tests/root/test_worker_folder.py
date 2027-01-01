@@ -81,6 +81,17 @@ async def test_a_mount_inside_the_folder_is_refused(repo, worker):
         sh(f"umount '{repo}/my data'")
 
 
+async def test_a_folder_that_is_a_mount_itself_is_refused(root_dir, worker, precious):
+    sh(f"mkdir {root_dir}/app")
+    if subprocess.run(["mount", "--bind", precious, f"{root_dir}/app"]).returncode != 0:
+        pytest.fail("needs a container that may mount: make test-root")
+    try:
+        with pytest.raises(WorkerUserError, match="mounted"):
+            await prepare_folder(worker, f"{root_dir}/app")
+    finally:
+        sh(f"umount {root_dir}/app")
+
+
 @pytest.mark.parametrize("swapped", ["u", "u/app", "u/app/sub"])
 async def test_a_swap_between_check_and_chown_gives_nothing_away(root_dir, worker, swapped):
     """The first chown finds a link to a folder of root where the worker's folder was."""

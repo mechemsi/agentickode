@@ -14,11 +14,12 @@ class TestWrapRunuser:
 
     def test_wraps_with_runuser_login_shell(self):
         wrapped = _wrap_runuser("cat /tmp/m | claude -p", "coder")
-        assert wrapped == "runuser -l coder -c 'cat /tmp/m | claude -p'"
+        kept = "AGENTICKODE_TOKEN,AGENTICKODE_URL"
+        assert wrapped == f"runuser -l coder -w {kept} -c 'cat /tmp/m | claude -p'"
 
     def test_quotes_user_and_command(self):
         wrapped = _wrap_runuser("echo 'hi there'", "weird user")
         # Both the username and the inner command are shell-quoted.
-        assert wrapped.startswith("runuser -l 'weird user' -c ")
+        assert wrapped.startswith("runuser -l 'weird user' -w ")
         # The original command (with its quotes) is preserved inside the wrapper.
         assert "echo" in wrapped and "hi there" in wrapped

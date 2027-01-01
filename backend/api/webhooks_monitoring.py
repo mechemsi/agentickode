@@ -90,6 +90,7 @@ async def _dispatch_monitoring_event(
                 "project_hint": event.project_hint,
             },
         )
+        run.from_terminal = rule.from_terminal
         db.add(run)
         await db.flush()
         created_runs.append(run.id)

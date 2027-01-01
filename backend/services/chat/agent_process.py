@@ -133,7 +133,9 @@ def _wrap_runuser(cmd_str: str, run_as_user: str | None) -> str:
     """
     if not run_as_user:
         return cmd_str
-    return f"runuser -l {shlex.quote(run_as_user)} -c {shlex.quote(cmd_str)}"
+    # The login shell drops every other variable of the backend
+    kept = f"{AGENT_TOKEN_ENV},AGENTICKODE_URL"
+    return f"runuser -l {shlex.quote(run_as_user)} -w {kept} -c {shlex.quote(cmd_str)}"
 
 
 def _grant_user_read(run_as_user: str, *paths: str) -> None:

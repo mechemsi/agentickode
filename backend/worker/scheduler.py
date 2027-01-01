@@ -84,6 +84,7 @@ class TaskScheduler:
                 "scheduled_task_name": task.name,
             },
         )
+        run.from_terminal = task.from_terminal
         session.add(run)
         await session.flush()
 

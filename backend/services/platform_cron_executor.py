@@ -111,7 +111,8 @@ class PlatformCronExecutor:
     ) -> bool:
         """Start tmux and the agent in it, the way a terminal of the UI is started."""
         try:
-            await start_tmux(self._db, session_id, tmux_name, run_as_user, _env())
+            if not await start_tmux(self._db, session_id, tmux_name, run_as_user, _env()):
+                return True
         except RuntimeError:
             logger.exception("Could not start %s for a cron", tmux_name)
             return False

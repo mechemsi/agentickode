@@ -415,7 +415,8 @@ A login or token that ends also ends its open terminals, log streams and MCP con
 
 A terminal or chat that AgenticKode starts gets a token of its own, so that its agent can use the API.
 That token runs no commands and starts no runs on the local server, changes no servers or agents, and
-changes nothing in a project but its autonomy settings. It is not a full security boundary:
+changes nothing in a project but its autonomy settings. Runs, schedules and rules made with it fail if their
+project has only the local server by the time they start. It is not a full security boundary:
 
 - Without a run-as user (`PLATFORM_USER`) the agent runs as the same user as the backend, root in the
   container, and can read whatever the backend can.

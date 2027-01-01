@@ -29,7 +29,7 @@ def _auth_headers() -> dict[str, str]:
     Only a login gets the internal token. Outside a request of AuthGate this raises.
     """
     if standalone_token is not None:
-        return {"Authorization": f"Bearer {standalone_token}"}
+        return {"Authorization": f"Bearer {standalone_token}"} if standalone_token else {}
     token = get_http_request().scope[ACCEPTED_TOKEN]
     return {"Authorization": f"Bearer {token}"} if token else internal_auth_headers()
 

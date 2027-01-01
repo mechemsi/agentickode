@@ -28,14 +28,29 @@ def tmux_command(cmd: str, run_as_user: str | None) -> str:
     return f"runuser -l {shlex.quote(run_as_user)} -c {shlex.quote(cmd)}"
 
 
+# ponytail: one lock for all terminals of this process, one per session if starts get slow
+_starting = asyncio.Lock()
+
+
 async def start_tmux(
     db: AsyncSession, session_id: str, tmux_name: str, run_as_user: str | None, env: dict[str, str]
-) -> None:
+) -> bool:
     """Start tmux with a token of its own, for the agent's calls to the API and MCP server.
 
     tmux reads the command from stdin: arguments are visible to every user of the machine.
-    Raises RuntimeError when tmux does not start.
+    Returns False when it runs already, for example because another request was faster: its
+    token stays, and so does what is typed in it. Raises RuntimeError when tmux does not start.
     """
+    async with _starting:
+        if await tmux_exists(tmux_name, run_as_user):
+            return False
+        await _start_new(db, session_id, tmux_name, run_as_user, env)
+        return True
+
+
+async def _start_new(
+    db: AsyncSession, session_id: str, tmux_name: str, run_as_user: str | None, env: dict[str, str]
+) -> None:
     tokens = AuthRepository(db)
     variable = ""
     if not settings.auth_disabled:  # else it would stay valid when the login is on again

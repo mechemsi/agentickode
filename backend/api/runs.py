@@ -128,6 +128,8 @@ async def create_run(req: CreateRunRequest, db: AsyncSession = Depends(get_db)):
         execution_mode=execution_mode,
     )
 
+    if req.from_terminal:
+        run.from_terminal = True
     db.add(run)
     await db.flush()
     await db.commit()

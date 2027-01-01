@@ -31,7 +31,7 @@ from backend.models import (
     TaskRun,
     WorkspaceServer,
 )
-from backend.models.agents import ScheduledTask
+from backend.models.agents import MonitoringRule, ScheduledTask
 from backend.models.automation_rules import AutomationRule
 from backend.repositories.auth_repo import AuthRepository
 from backend.services.auth.access import SESSION_COOKIE
@@ -402,3 +402,58 @@ async def test_a_repository_name_is_no_path(client, name):
 async def test_a_project_id_leads_to_no_other_folder(client, project_id):
     new = {"project_id": project_id, "project_slug": "n", "repo_owner": "o", "repo_name": "r"}
     assert (await client.post("/api/projects", json=new)).status_code == 422
+
+
+async def test_the_keys_in_agent_settings_are_not_shown(terminal, db_session):
+    agent = (await db_session.execute(select(AgentSettings))).scalar_one()
+    agent.environment_vars = {"API_KEY": "key-1"}
+    agent.cli_flags = {"--api-key": "key-2"}
+    agent.command_templates = {"task": "KEY=key-3 claude"}
+    await db_session.commit()
+    for path in ("/api/agents", "/api/agents/claude"):
+        response = await terminal.get(path)
+        assert response.status_code == 200
+        assert "claude" in response.text and "key-" not in response.text
+
+
+async def test_queued_work_remembers_that_a_terminal_made_it(terminal, db_session):
+    """The project can move to the local server before the work starts."""
+    rule = {"name": "r", "event_source": "run_event", "action_type": "create_run"}
+    for path, body in {
+        "runs": {"project_id": "p", "title": "t"},
+        "projects/p/scheduled-tasks": {
+            "name": "s",
+            "schedule": "0 0 * * *",
+            "task_description": "d",
+        },
+        "projects/p/automation-rules": rule,
+        "projects/p/monitoring-rules": {"source": "sentry", "task_template": "t"},
+    }.items():
+        response = await terminal.post(f"/api/{path}", json=body)
+        assert response.status_code in (200, 201), f"{path}: {response.text}"
+    for model in (TaskRun, ScheduledTask, AutomationRule, MonitoringRule):
+        assert (await db_session.execute(select(model.from_terminal))).scalar_one(), model
+
+
+async def test_a_task_or_rule_that_a_terminal_changes_gets_its_limits(terminal, db_session):
+    task = ScheduledTask(project_id="p", name="s", schedule="0 0 * * *", task_description="d")
+    rule = AutomationRule(
+        project_id="p", name="r", event_source="run_event", action_type="create_run"
+    )
+    db_session.add_all([task, rule])
+    await db_session.commit()
+    assert not task.from_terminal and not rule.from_terminal
+
+    for path in (f"scheduled-tasks/{task.id}", f"automation-rules/{rule.id}"):
+        assert (await terminal.put(f"/api/{path}", json={"name": "x"})).status_code == 200
+
+    await db_session.refresh(task)
+    await db_session.refresh(rule)
+    assert task.from_terminal and rule.from_terminal
+
+
+async def test_a_run_to_wait_for_keeps_the_limits_too(terminal, listening, db_session):
+    """It is made with the internal token."""
+    body = {"project_id": "p", "title": "t", "description": "d", "timeout": 0}
+    await terminal.post("/api/runs/create-and-wait", json=body)
+    assert (await db_session.execute(select(TaskRun.from_terminal))).scalar_one()

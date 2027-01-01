@@ -21,6 +21,7 @@ from backend.schemas.scheduled_tasks import (
     ScheduledTaskUpdate,
 )
 from backend.services.auth.local_runs import refuse_local_runs_to_terminals
+from backend.services.auth.terminal_request import is_terminal_request
 from backend.services.cron_parser import next_occurrence
 from backend.services.run_factory import create_task_run
 
@@ -87,6 +88,8 @@ async def update_scheduled_task(
     updates = body.model_dump(exclude_unset=True)
     for key, value in updates.items():
         setattr(task, key, value)
+    if is_terminal_request.get():
+        task.from_terminal = True
 
     if "schedule" in updates or "enabled" in updates:
         if task.enabled:
@@ -144,6 +147,8 @@ async def trigger_scheduled_task(
             "manual_trigger": True,
         },
     )
+    if task.from_terminal:
+        run.from_terminal = True
     db.add(run)
     await db.commit()
     await db.refresh(run)

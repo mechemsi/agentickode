@@ -141,6 +141,8 @@ class RulesEngine:
                 "trigger_source": event.source,
             },
         )
+        if rule.from_terminal:
+            run.from_terminal = True
         session.add(run)
         logger.info("Rule %d dispatched run for '%s'", rule.id, title)
 

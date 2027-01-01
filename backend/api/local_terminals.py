@@ -30,9 +30,9 @@ router = APIRouter(tags=["local-terminals"])
 
 async def _start_tmux(
     db: AsyncSession, session_id: str, tmux_name: str, run_as_user: str | None, env: dict[str, str]
-) -> None:
+) -> bool:
     try:
-        await start_tmux(db, session_id, tmux_name, run_as_user, env)
+        return await start_tmux(db, session_id, tmux_name, run_as_user, env)
     except RuntimeError as error:
         raise HTTPException(500, str(error)) from error
 
@@ -218,7 +218,11 @@ async def resume_local_session(
 
     # Re-create tmux session with the same name
     tmux_name = shlex.quote(session.tmux_name)
-    await _start_tmux(db, session_id, str(session.tmux_name), run_as_user, env)
+    if not await _start_tmux(db, session_id, str(session.tmux_name), run_as_user, env):
+        session.status = "active"
+        await db.commit()
+        await db.refresh(session)
+        return session
 
     # Enable mouse scrolling and increase scrollback
     await asyncio.create_subprocess_shell(

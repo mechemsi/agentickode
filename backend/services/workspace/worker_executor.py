@@ -60,7 +60,7 @@ cd -P -- "$2" || refuse "Could not open $2."
   refuse "$2 has files of another user, and fs.protected_hardlinks is off. $ask"
 while read -r _ _ _ _ mounted _; do
   case "$(printf %b "$mounted")" in
-    "$2"/*) refuse "$2 has files of another user, and something is mounted in it. $ask" ;;
+    "$2"|"$2"/*) refuse "$2 has files of another user, and something is mounted there. $ask" ;;
   esac
 done < /proc/self/mountinfo
 find . -xdev -ignore_readdir_race ! -user "$1" -execdir chown -h "$1:" {} + || refuse "Could not hand over $2. $ask"

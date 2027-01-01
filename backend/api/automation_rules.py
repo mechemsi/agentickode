@@ -18,7 +18,7 @@ from backend.schemas.automation_rules import (
     AutomationRuleUpdate,
 )
 from backend.services.auth.local_runs import refuse_local_runs_to_terminals
-from backend.services.auth.terminal_request import refuse_to_terminals
+from backend.services.auth.terminal_request import is_terminal_request, refuse_to_terminals
 
 logger = logging.getLogger("agentickode.api.automation_rules")
 router = APIRouter(tags=["automation-rules"])
@@ -83,6 +83,8 @@ async def update_automation_rule(
 
     for key, value in body.model_dump(exclude_unset=True).items():
         setattr(rule, key, value)
+    if is_terminal_request.get():
+        rule.from_terminal = True
     await _refuse_to_terminals(rule, db)
 
     await db.commit()
