@@ -15,7 +15,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.models.local_sessions import LocalTerminalSession
 from backend.models.platform_crons import PlatformCron
-from backend.services.local_tmux import start_tmux, tmux_command, tmux_exists, user_to_resume_as
+from backend.services.local_tmux import (
+    start_tmux,
+    tmux_command,
+    tmux_exists,
+    user_to_resume_as,
+    wait_for_agent,
+)
 from backend.services.workspace.platform_user import get_platform_run_as_user
 
 logger = logging.getLogger("agentickode.platform_cron_executor")
@@ -49,6 +55,7 @@ class PlatformCronExecutor:
 
         # Send prompt to session
         tmux_name = str(session.tmux_name)
+        await wait_for_agent(tmux_name)
         send = f"tmux send-keys -t {shlex.quote(tmux_name)} -- {shlex.quote(cron.prompt)} Enter"
         proc = await asyncio.create_subprocess_shell(
             tmux_command(send, session.run_as_user),
@@ -118,7 +125,6 @@ class PlatformCronExecutor:
             return False
         launch = f"tmux send-keys -t {shlex.quote(tmux_name)} {shlex.quote(agent_cmd)} Enter"
         await asyncio.create_subprocess_shell(tmux_command(launch, run_as_user), env=_env())
-        await asyncio.sleep(3)  # until the agent takes input
         return True
 
     async def _resume_session(self, session: LocalTerminalSession) -> LocalTerminalSession | None:

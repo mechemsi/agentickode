@@ -5,7 +5,9 @@
 """Tmux sessions of local terminals, for the UI and the platform crons."""
 
 import asyncio
+import math
 import shlex
+import time
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -30,6 +32,15 @@ def tmux_command(cmd: str, run_as_user: str | None) -> str:
 
 # ponytail: one lock for all terminals of this process, one per session if starts get slow
 _starting = asyncio.Lock()
+_started_at: dict[str, float] = {}
+_STARTUP_SECONDS = 3
+
+
+async def wait_for_agent(tmux_name: str) -> None:
+    """Until the agent takes input, also in a terminal that another request just started."""
+    left = _started_at.get(tmux_name, -math.inf) + _STARTUP_SECONDS - time.monotonic()
+    if left > 0:
+        await asyncio.sleep(left)
 
 
 async def start_tmux(
@@ -45,6 +56,7 @@ async def start_tmux(
         if await tmux_exists(tmux_name, run_as_user):
             return False
         await _start_new(db, session_id, tmux_name, run_as_user, env)
+        _started_at[tmux_name] = time.monotonic()
         return True
 
 

@@ -33,6 +33,7 @@ from backend.worker.phases._helpers import (
     close_run_session,
     ensure_agent_ready,
     get_workspace_server_id,
+    refuse_local_for_terminal,
 )
 from backend.worker.phases.finalization import clean_up
 from backend.worker.steps.agent_step import run_agent_step
@@ -148,6 +149,7 @@ async def execute_flow_prompt(
         # Ensure the CLI agent is installed for the run-as (worker) user before
         # invoking it — parity with the legacy coding/reviewing phases. No-op for
         # root / non-CLI adapters; installs into the worker user's home otherwise.
+        await refuse_local_for_terminal(run, session)
         resolved = await services.agent_resolver.resolve_agent(
             agent_name, session, run.workspace_server_id, project_id=run.project_id
         )

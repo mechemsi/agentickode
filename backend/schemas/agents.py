@@ -29,7 +29,9 @@ class AgentSettingsIn(BaseModel):
     agent_creates_pr: bool | None = None
 
 
-class AgentSettingsOut(BaseModel):
+class AgentInventoryOut(BaseModel):
+    """What a terminal may see. Commands, flags and variables can hold keys, so they are not here."""
+
     id: int
     agent_name: str
     display_name: str
@@ -37,16 +39,8 @@ class AgentSettingsOut(BaseModel):
     supports_session: bool
     default_timeout: int
     max_retries: int
-    environment_vars: dict
-    cli_flags: dict
-    command_templates: dict
     enabled: bool
     agent_type: str = "cli_binary"
-    install_cmd: str | None = None
-    post_install_cmd: str | None = None
-    check_cmd: str | None = None
-    prereq_check: str | None = None
-    prereq_name: str | None = None
     needs_non_root: bool = False
     consolidated_default: bool = True
     agent_creates_pr: bool = False
@@ -54,6 +48,17 @@ class AgentSettingsOut(BaseModel):
     updated_at: datetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class AgentSettingsOut(AgentInventoryOut):
+    environment_vars: dict
+    cli_flags: dict
+    command_templates: dict
+    install_cmd: str | None = None
+    post_install_cmd: str | None = None
+    check_cmd: str | None = None
+    prereq_check: str | None = None
+    prereq_name: str | None = None
 
 
 class AgentInstallStatus(BaseModel):

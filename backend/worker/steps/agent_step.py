@@ -21,7 +21,7 @@ from backend.services.adapters.cli_adapter import CLIAdapter
 from backend.services.agent_resolver import ResolvedAgent
 from backend.services.container import ServiceContainer
 from backend.services.workspace.usernames import validate_username
-from backend.worker.phases._helpers import get_project_config
+from backend.worker.phases._helpers import get_project_config, refuse_local_for_terminal
 from backend.worker.steps.templating import render
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,7 @@ async def run_agent_step(
     rendered_prompt = await render(raw_prompt, task_run, session)
     kwargs = _adapter_kwargs(phase_config)
 
+    await refuse_local_for_terminal(task_run, session)
     resolved: ResolvedAgent = await services.agent_resolver.resolve_agent(
         agent_name,
         session,

@@ -409,6 +409,8 @@ async def test_the_keys_in_agent_settings_are_not_shown(terminal, db_session):
     agent.environment_vars = {"API_KEY": "key-1"}
     agent.cli_flags = {"--api-key": "key-2"}
     agent.command_templates = {"task": "KEY=key-3 claude"}
+    for name in ("install_cmd", "post_install_cmd", "check_cmd", "prereq_check"):
+        setattr(agent, name, "curl -H key-4 x")
     await db_session.commit()
     for path in ("/api/agents", "/api/agents/claude"):
         response = await terminal.get(path)

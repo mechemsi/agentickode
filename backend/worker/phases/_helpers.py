@@ -46,6 +46,22 @@ async def get_project_config(task_run: TaskRun, session: AsyncSession) -> Projec
     return result.scalar_one_or_none()
 
 
+async def refuse_local_for_terminal(task_run: TaskRun, session: AsyncSession) -> None:
+    """Raise when a run that a terminal started has no server left, or one that is local by now.
+
+    The dispatch checks this too, but the server can change after it.
+    """
+    if not task_run.from_terminal:
+        return
+    found = await session.execute(
+        select(WorkspaceServer.server_type).where(
+            WorkspaceServer.id == task_run.workspace_server_id
+        )
+    )
+    if found.scalar_one_or_none() in (None, "local"):
+        raise ValueError("The token of a terminal does not allow runs on the local server.")
+
+
 async def get_workspace_server_id(task_run: TaskRun, session: AsyncSession) -> int | None:
     """Resolve workspace_server_id for a task run.
 
@@ -54,6 +70,7 @@ async def get_workspace_server_id(task_run: TaskRun, session: AsyncSession) -> i
     2. The project's server with the fewest active runs, ties broken by priority.
     3. The local platform server.
     """
+    await refuse_local_for_terminal(task_run, session)
     run_server_id: int | None = task_run.workspace_server_id  # type: ignore[assignment]
     if run_server_id is not None:
         return run_server_id
