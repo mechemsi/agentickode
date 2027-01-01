@@ -7,11 +7,14 @@
 import os
 import subprocess
 
+import pytest
+
 from backend.services.chat.agent_process import _wrap_runuser
 
 from .conftest import USER
 
 
+@pytest.mark.usefixtures("root_dir")  # makes the user
 def test_it_gets_its_token_and_the_address_and_nothing_else():
     shown = 'echo "$(id -un) $AGENTICKODE_TOKEN $AGENTICKODE_URL [$DATABASE_URL]"'
     env = {
