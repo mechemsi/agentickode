@@ -168,7 +168,8 @@ def test_the_backup_from_before_brings_everything_back(tmp_path: Path) -> None:
         _alembic_upgrade(old, "head")
 
         psql = ["psql", "-q", "-v", "ON_ERROR_STOP=1", restored.replace("+asyncpg", "")]
-        subprocess.run([*psql, "-f", str(backup)], stdout=subprocess.DEVNULL, check=True)
+        with backup.open() as file:
+            subprocess.run(psql, stdin=file, stdout=subprocess.DEVNULL, check=True)
         after = asyncio.run(_rows(restored, tables))
     finally:
         for database in (name, f"{name}_back"):

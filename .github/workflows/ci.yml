@@ -115,6 +115,17 @@ jobs:
           DATABASE_URL: postgresql+asyncpg://agentickode:agentickode@localhost:5432/agentickode
           PYTHONPATH: .
 
+      - name: Use pg_dump and psql of the server's version
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          mkdir "$RUNNER_TEMP/pg"
+          for tool in pg_dump psql; do
+            printf '#!/bin/sh\nexec docker exec -i %s %s "$@"\n' "$POSTGRES_CONTAINER" "$tool" > "$RUNNER_TEMP/pg/$tool"
+            chmod +x "$RUNNER_TEMP/pg/$tool"
+          done
+          echo "$RUNNER_TEMP/pg" >> "$GITHUB_PATH"
+
       - name: Tests with coverage
         run: pytest tests/ -v --cov=backend --cov-report=term-missing --cov-report=xml
         env:

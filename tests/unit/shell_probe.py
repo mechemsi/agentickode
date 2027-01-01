@@ -45,11 +45,13 @@ class ShellProbe:
 
     def __init__(self, tmp_path: Path):
         self.home = tmp_path / "home"
+        self.root_home = tmp_path / "root"
         self.bin = tmp_path / "bin"
         self.marker = tmp_path / "marker"
         self.log = tmp_path / "calls.log"
         self.commands: list[str] = []
         self.home.mkdir()
+        self.root_home.mkdir()
         self.bin.mkdir()
         for name in _RECORDED.split():
             self._tool(name, _RECORD)
@@ -79,8 +81,9 @@ class ShellProbe:
 
     def run(self, cmd: str, stdin: str | None = None) -> tuple[str, str, int]:
         self.commands.append(cmd)
+        # Only root can enter /root, and the tests run as anyone
         done = subprocess.run(
-            ["bash", "-c", cmd],
+            ["bash", "-c", cmd.replace("cd /root ", f"cd {self.root_home} ")],
             env=self.env,
             cwd=self.home,
             capture_output=True,
